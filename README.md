@@ -143,7 +143,8 @@ configs of each family against the pinned transformers, and a forward/backward +
 | **QLoRA 4-bit NF4 + fp16 + SDPA on a real GPU** (RTX 2060 6 GB, CUDA torch 2.8.0+cu126, bitsandbytes 0.49.2): `tests/hardware` + a real **Qwen3-0.6B** run via the CLI (30 steps, checkpoints, evaluate, export, benchmark) | executed |
 | Real-model inspection: Qwen3-8B config/tokenizer/chat template (params 8.19B, LoRA targets, memory estimates) | executed (network, not in the offline suite) |
 | **A100, bf16, FlashAttention-2, Ampere+, Linux, multi-GPU** | **NOT executed** (not available) - run `finetune doctor`, `pytest -m gpu tests/hardware`, `finetune train --dry-run`, `finetune benchmark` first |
-| Multi-process distributed (Accelerate) | logic unit-tested; end-to-end 2-process run **not** executed (gloo unusable on the dev machine) |
+| Multi-process distributed (Accelerate) | **2-process CPU DDP (gloo) executed and passed on Linux CI** ([run](https://github.com/tuannt2906/ForgeLLM/actions/runs/46271688397)); real multi-GPU/NCCL **not** executed; unusable on the Windows dev machine |
+| Linux, Python 3.11 and 3.12 | full CPU suite: **205 passed, 5 skipped (GPU only)** on GitHub Actions ([run](https://github.com/tuannt2906/ForgeLLM/actions/runs/46271688397)); the tiny CPU demo gives the same final losses as on Windows (train 5.8311 / eval 5.7403) |
 | `hf://` datasets, SQLite MLflow default, real S3/MinIO/HDFS servers | implemented, **not** executed |
 | Docker image | written, **not built** |
 

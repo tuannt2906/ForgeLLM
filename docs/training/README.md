@@ -83,5 +83,5 @@ accelerate launch --num_processes 8 -m forgellm.cli.main train --config cfg.yaml
 ```
 
 A shared `--run-id` is mandatory (all ranks use one run directory); rank 0 prepares data/writes run state/evaluates/exports. DeepSpeed ZeRO and FSDP are
-reserved and rejected with an explicit message. **The 2-process path has not been executed end-to-end on the development machine**
-(`tests/integration/test_distributed_cpu.py`, marker `slow`, is meant for Linux).
+reserved and rejected with an explicit message. The 2-process CPU path (gloo) is exercised by `tests/integration/test_distributed_cpu.py`, which passes on Linux CI;
+**real multi-GPU (NCCL) training has not been run**, and the test cannot run on Windows hosts where gloo is unusable.

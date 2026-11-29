@@ -17,7 +17,11 @@ What was actually run, with the numbers, and what was *not*. Companion to `docs/
 
 **204 passed, 6 skipped, 0 failed** (210 collected, ~127 s). ruff: clean. mypy: clean (93 source files, ~10.4k lines; tests ~2.9k lines).
 The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in Environment B) and the 2-process distributed test
-(`gloo` unusable on this machine).
+(`gloo` unusable on this Windows machine).
+
+**Linux CI (GitHub Actions, Environment C):** the same suite on Ubuntu with PyTorch CPU and the tested library versions gave **205 passed, 5 skipped (only the GPU tests)** on
+Python 3.11 and on 3.12, plus ruff and mypy clean ([run](https://github.com/tuannt2906/ForgeLLM/actions/runs/46271688397)). So the 2-process gloo DDP test (1 more pass than on Windows) **passed on Linux**, and the CLI demo
+ended with exactly the same losses as on Windows (train 5.8311 / eval 5.7403), i.e. the result is reproducible across OS and Python minor versions.
 
 | Area | Tests | What it proves |
 |---|---:|---|
@@ -37,7 +41,7 @@ The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in
 | `integration/test_bug_fixes.py` | 12 | regression tests for the bugs in section 5 |
 | `unit/test_scaffold.py` | 12 | `finetune init`: method/batch recommendation under different memory budgets, qlora requirements, revision pinning, generated config validity, CLI + dry-run (added in 0.2.0) |
 | `integration/test_generate.py` | 5 | `finetune generate` from a run and from adapter/merged artifacts, determinism, base comparison, argument errors, CLI (added in 0.2.0) |
-| `integration/test_distributed_cpu.py` | 1 (skipped) | 2-process DDP; for Linux |
+| `integration/test_distributed_cpu.py` | 1 (skipped on Windows, **passes on Linux CI**) | 2-process CPU DDP (gloo): shared run id, run record written once by rank 0 |
 | `hardware/test_hardware_runtime.py` | 9 | nvidia-smi parsing (old/new drivers) on CPU; 5 `gpu` tests: CUDA detection, bf16 capability, memory reporting, bitsandbytes config, single-GPU LoRA + **QLoRA** smoke |
 
 ## 3. Real-model and real-GPU results
@@ -83,7 +87,7 @@ been compared with exactly this one measurement.
 |---|---|---|
 | NVIDIA **A100 80GB**, bf16, FlashAttention-2, Ampere+ kernels | hardware not available | `finetune doctor`; `pytest -m gpu tests/hardware -rs`; `finetune train -c configs/experiments/qwen3_8b_qlora_a100.yaml --dry-run`; `finetune benchmark …` |
 | Linux, CUDA 12.x on Ampere, bitsandbytes on cc 8.0 | Windows-only machine | same as above |
-| Multi-GPU / 2-process DDP | gloo cannot resolve a device on this Windows host (both ranks reached process-group init) | `pytest -m slow tests/integration/test_distributed_cpu.py` on Linux, then `accelerate launch …` |
+| Multi-GPU (NCCL) | no multi-GPU hardware. The 2-process *CPU* DDP test passes on Linux CI; it fails on this Windows host only because gloo cannot resolve a device here | `accelerate launch --num_processes N …` on the GPU server |
 | DeepSpeed, FSDP | planned, rejected with an explicit message | — |
 | Real S3 / MinIO / HDFS servers | no servers | `docker compose -f docker/compose.yaml up -d`, then a run with `storage.artifact_uri` |
 | `hf://` datasets against the real Hub; SQLite MLflow store | only stand-ins / selection logic tested | one dry run each |

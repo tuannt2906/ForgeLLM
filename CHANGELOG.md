@@ -10,7 +10,7 @@ All notable changes to this project are documented here. Config schema changes b
   (cheapest fitting method, largest fitting micro-batch, learning rate, optimizer, cadence, revision pinned to a commit hash).
 - `finetune generate`: try a fine-tuned model from a run's checkpoint or from an exported adapter/merged/full artifact (offline-capable), with optional base-model comparison.
 - `docs/RUNBOOK.md`: end-to-end instructions (install -> model -> data -> init -> dry-run -> train -> resume -> evaluate -> generate -> export -> multi-GPU).
-- GitHub Actions CI: ruff, mypy and the full CPU suite on Linux (Python 3.11; 3.12 reported, non-blocking), including the 2-process gloo DDP test.
+- GitHub Actions CI: ruff, mypy and the full CPU suite on Linux (Python 3.11; 3.12 reported, non-blocking), including the 2-process gloo DDP test (verified passing on Linux: 205 passed, 5 GPU tests skipped).
 
 ### Fixed
 - Relative local paths in the stored config broke `resume`/`evaluate` from another directory; unsafe `--run-id` values; raw traceback on run-id reuse;
