@@ -3,6 +3,19 @@
 All notable changes to this project are documented here. Config schema changes bump `schema_version`
 (currently `1`); backward compatibility of the configuration schema is maintained where practical.
 
+## [0.2.0] - 2026-11-29
+
+### Added
+- `finetune init`: generate a validated configuration from a model + dataset using the detected hardware and the model's real dimensions
+  (cheapest fitting method, largest fitting micro-batch, learning rate, optimizer, cadence, revision pinned to a commit hash).
+- `finetune generate`: try a fine-tuned model from a run's checkpoint or from an exported adapter/merged/full artifact (offline-capable), with optional base-model comparison.
+- `docs/RUNBOOK.md`: end-to-end instructions (install -> model -> data -> init -> dry-run -> train -> resume -> evaluate -> generate -> export -> multi-GPU).
+- GitHub Actions CI: ruff, mypy and the full CPU suite on Linux (Python 3.11; 3.12 reported, non-blocking), including the 2-process gloo DDP test.
+
+### Fixed
+- Relative local paths in the stored config broke `resume`/`evaluate` from another directory; unsafe `--run-id` values; raw traceback on run-id reuse;
+  guessed report path in `evaluate`; missing local dataset exited 7 instead of 4; tokenizer remote-code hint; see `docs/reports/VERIFICATION_REPORT.md` (bugs 16-21).
+
 ## [0.1.0] - 2026-11-29
 
 First complete implementation (all roadmap phases 0-8, see `docs/architecture/IMPLEMENTATION_ROADMAP.md` for the

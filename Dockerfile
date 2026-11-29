@@ -1,11 +1,11 @@
 # ForgeLLM training image (CUDA 12.6 runtime). NOT BUILT/VALIDATED in the development environment:
 # build and run `finetune doctor` + `make test-gpu` on the target A100 host before relying on it.
 #
-#   docker build -t forgellm:0.1.0 .
+#   docker build -t forgellm:0.2.0 .
 #   docker run --gpus all --rm -it \
 #     -v $PWD/data:/workspace/data -v $PWD/outputs:/workspace/outputs -v $PWD/runs:/workspace/runs \
 #     -e HF_TOKEN -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
-#     forgellm:0.1.0 train --config configs/experiments/qwen3_8b_qlora_a100.yaml
+#     forgellm:0.2.0 train --config configs/experiments/qwen3_8b_qlora_a100.yaml
 FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
