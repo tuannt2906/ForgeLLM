@@ -29,17 +29,19 @@ The latest PyPI releases at the time of writing (transformers 5.x, TRL 1.x, PyTo
 Not executed anywhere: **A100**, Linux, CUDA 12.x on Ampere, **bf16**, FlashAttention-2, multi-GPU, DeepSpeed/FSDP, a real
 S3/MinIO/HDFS server, Docker build.
 
+**Environment C (Linux CI, GitHub Actions `ubuntu-latest`):** Python 3.11 and 3.12, torch 2.8.0 (CPU), the same tested library versions (`constraints/tested-cpu-py311-win.txt`): ruff + mypy clean, **205 passed / 5 skipped (the GPU tests)** including the 2-process gloo DDP test and the CLI demo ([run](https://github.com/tuannt2906/ForgeLLM/actions/runs/46271688397)).
+
 ## Compatibility matrix (target vs. evidence)
 
 | Component | Allowed (pyproject) | Tested | Notes |
 |---|---|---|---|
-| Python | >=3.11 | 3.11.9 | 3.12 expected |
+| Python | >=3.11 | 3.11.9 (Windows, Linux CI) | 3.12 passed the full CPU suite on Linux CI (not used for the GPU runs) |
 | PyTorch | 2.4 - <2.9 | 2.8.0 (CPU), 2.8.0+cu126 | CUDA wheels cu124/cu126/cu128 expected for A100; install the CUDA build *before* the framework |
 | CUDA | runtime from the torch wheel | 12.6 on a Turing GPU | driver 610 (CUDA 13.3 UMD) ran the cu126 wheel |
 | transformers | 4.56 - <5 | 4.57.6 | 5.x renames/removes APIs; `dtype` kwarg verified honoured (`torch_dtype` is deprecated) |
 | TRL | 0.23 - <0.26 | 0.24.0 | DPO/ORPO/KTO trainer + config argument names probed against 0.24 |
 | PEFT | 0.17.x | 0.17.1 | |
-| Accelerate | 1.10.x | 1.10.1 | multi-process path not executed end-to-end |
+| Accelerate | 1.10.x | 1.10.1 | 2-process CPU path executed on Linux CI; multi-GPU/NCCL not executed |
 | bitsandbytes | 0.45 - <0.50 | 0.49.2 (cc 7.5) | **0.50.2 pulled torch 2.15 over the pinned CUDA build and broke the install** - hence the upper bound. A100 (cc 8.0) untested |
 | datasets | 3 - <5 | 4.8.5 | |
 | MLflow | 2.14 - <4 | 3.18.0 (skinny, local store) | MLflow >= 3 refuses the plain file store: default is SQLite when SQLAlchemy exists, else the file store with an explicit opt-in + warning |

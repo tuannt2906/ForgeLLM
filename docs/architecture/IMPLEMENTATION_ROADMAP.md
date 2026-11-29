@@ -72,9 +72,10 @@ full FT: base reloaded), preference accuracy, fingerprinted eval sets, leakage d
 it has been compared with exactly one measurement).
 
 ## Phase 7 - Advanced training  **E** (DPO/ORPO/KTO/CPT), **I** (distributed)
-Accelerate backend: rank-zero side effects, shared run-id enforcement, DDP arguments (unit-tested with simulated environments). A real 2-process run reached the
-process-group initialisation on both ranks (shared run directory, rank-0 data preparation) and then failed in `gloo` device resolution on this Windows machine ->
-**multi-process training is not verified**; `tests/integration/test_distributed_cpu.py` (marker `slow`) is for Linux. DeepSpeed ZeRO / FSDP: **P** (rejected with a message).
+Accelerate backend: rank-zero side effects, shared run-id enforcement, DDP arguments (unit-tested with simulated environments). On the Windows dev machine a real 2-process run reached the
+process-group initialisation on both ranks and then failed in `gloo` device resolution (host-specific). On **Linux CI** the same test
+(`tests/integration/test_distributed_cpu.py`: 2 processes, shared `--run-id`, one run record written by rank 0 only) **passed** ([run](https://github.com/tuannt2906/ForgeLLM/actions/runs/46271688397)).
+Real multi-GPU (NCCL) training is **not verified**. DeepSpeed ZeRO / FSDP: **P** (rejected with a message).
 
 ## Phase 8 - Production hardening  partially executed
 Docs **E**; example configs **E** (all experiment configs validate); lint (ruff) + types (mypy, 92 files) clean **E**; Dockerfile **I (not built)**; failure recovery **E**;
