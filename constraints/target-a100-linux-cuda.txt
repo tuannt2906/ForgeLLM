@@ -1,0 +1,19 @@
+# UNTESTED TARGET SET for NVIDIA A100 / Linux / CUDA 12.6 wheels.
+# Only the libraries marked "tested" were actually executed (CPU build, Windows) - see constraints/tested-cpu-py311-win.txt
+# and docs/architecture/DEPENDENCY_MATRIX.md. Validate on the A100 with: finetune doctor && pytest -m gpu tests/hardware
+torch==2.8.0              # install from https://download.pytorch.org/whl/cu126 (tested on CPU build only)
+transformers==4.57.6      # tested
+trl==0.24.0               # tested
+peft==0.17.1              # tested
+accelerate==1.10.1        # tested
+datasets>=3,<5            # 4.8.5 tested
+tokenizers==0.22.2        # tested
+safetensors>=0.4          # 0.8.0 tested
+pydantic>=2.7,<3          # 2.14.4 tested
+typer>=0.12               # 0.29.3 tested
+rich>=13.7                # 15.0.0 tested
+bitsandbytes>=0.45,<0.50  # UNTESTED on A100; pin the exact version after the GPU test run
+nvidia-ml-py>=12          # UNTESTED
+mlflow>=2.14,<4           # mlflow-skinny 3.18.0 tested
+boto3>=1.34               # 1.44.13 tested (against an in-memory client only)
+# flash-attn>=2.5         # optional, compile against the installed torch; UNTESTED
