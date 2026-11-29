@@ -43,6 +43,16 @@ finetune export       --run-id <RUN_ID> --format merged                  # versi
 The tiny model is randomly initialised: it validates the *plumbing* (train → checkpoint → resume → evaluate → export),
 not model quality.
 
+## Your own model + data (full walkthrough: [`docs/RUNBOOK.md`](docs/RUNBOOK.md))
+
+```bash
+finetune doctor
+finetune init --model MODEL --train data/train.jsonl --validation data/validation.jsonl --out finetune.yaml   # config from your hardware
+finetune train -c finetune.yaml --dry-run && finetune train -c finetune.yaml
+finetune evaluate --run-id <RUN_ID> && finetune generate --run-id <RUN_ID> -p "Your question" --compare-base
+finetune export --run-id <RUN_ID> --format merged
+```
+
 ## A real run (A100 80GB)
 
 ```bash
@@ -60,12 +70,14 @@ overridden from the command line: `--set training.learning_rate=1e-4 --set lora.
 | Command | Purpose |
 |---|---|
 | `finetune doctor` | Hardware/driver/library report; what is usable here |
+| `finetune init --model ID --train FILE` | Generate a validated config from the detected hardware + the model's dimensions (method, batch, lr, pinned revision) |
 | `finetune inspect-model --model ID` | Family, capabilities, LoRA targets, parameter count, memory estimates (no weights loaded) |
 | `finetune validate-data --config C` | Schema/null/empty/duplicate/leakage checks + token statistics, no cache written |
 | `finetune prepare-data --config C` | Normalise, dedup, split, tokenize, cache (fingerprinted) |
 | `finetune train --config C [--dry-run]` | Full lifecycle; always prints the **Run ID** |
 | `finetune resume --run-id R` | Resume from the last *complete, resumable* checkpoint |
 | `finetune evaluate --run-id R` | Evaluation report (JSON) with before/after comparison |
+| `finetune generate --run-id R -p TEXT` | Try the tuned model (or `--artifact DIR`); `--compare-base` shows the base answer too |
 | `finetune export --run-id R --format adapter\|merged\|full` | Versioned artifact |
 | `finetune inspect-run --run-id R` / `list-runs` | Everything recorded about runs |
 | `finetune benchmark --config C` | Tokens/s, step time, peak memory vs. estimate |

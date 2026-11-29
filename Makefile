@@ -51,7 +51,7 @@ demo: tiny-model ## end-to-end CPU demo
 	$(BIN)/finetune train --config examples/tiny_cpu/sft_lora.yaml
 
 docker-build:
-	docker build -t forgellm:0.1.0 .
+	docker build -t forgellm:0.2.0 .
 
 clean:
 	rm -rf .pytest_cache .mypy_cache .ruff_cache build dist *.egg-info runs outputs .forgellm_cache
