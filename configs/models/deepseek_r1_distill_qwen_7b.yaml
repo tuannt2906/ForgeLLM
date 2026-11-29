@@ -1,0 +1,5 @@
+# R1-distill checkpoints use the Qwen2 architecture (native adapter, no remote code).
+model:
+  name_or_path: deepseek-ai/DeepSeek-R1-Distill-Qwen-7B
+  revision: main
+  trust_remote_code: false

@@ -1,0 +1,9 @@
+extends:
+  - ../hardware/a100_80gb.yaml
+  - ../models/gemma2_9b.yaml
+  - ../datasets/chat_jsonl.yaml
+  - ../training/qlora_sft.yaml
+experiment:
+  name: gemma2_9b_qlora
+output:
+  directory: outputs/gemma2_9b_qlora

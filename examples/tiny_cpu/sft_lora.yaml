@@ -1,0 +1,55 @@
+# CPU demo with a tiny random model (no downloads). Create the model + data first:
+#   python scripts/make_tiny_model.py --out models_local/tiny-llama --data-dir examples/tiny_cpu/data
+# Then:
+#   finetune train --config examples/tiny_cpu/sft_lora.yaml
+experiment:
+  name: tiny_sft_cpu
+  seed: 42
+
+hardware:
+  profile: cpu_test
+  precision: fp32
+  attention: sdpa
+  memory_check: warn
+
+model:
+  name_or_path: models_local/tiny-llama
+  local_files_only: true
+
+dataset:
+  train_path: examples/tiny_cpu/data/train.jsonl
+  validation_path: examples/tiny_cpu/data/validation.jsonl
+  test_path: examples/tiny_cpu/data/test.jsonl
+  format: chat
+  max_seq_length: 96
+  cache_dir: .forgellm_cache/data
+
+training:
+  objective: sft
+  method: lora
+  epochs: 1
+  max_steps: 20
+  learning_rate: 0.003
+  per_device_train_batch_size: 8
+  gradient_accumulation_steps: 1
+  logging_steps: 2
+  eval_strategy: steps
+  eval_steps: 10
+
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.0
+
+evaluation:
+  num_samples: 3
+  compare_with_base: true
+  generation:
+    max_new_tokens: 16
+    do_sample: false
+
+output:
+  directory: outputs/tiny_sft_cpu
+  save_strategy: steps
+  save_steps: 10
+  export_on_finish: [adapter]

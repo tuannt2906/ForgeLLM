@@ -1,0 +1,9 @@
+# Remote data (credentials come from the AWS credential chain, never from YAML).
+dataset:
+  format: chat
+  train_path: s3://my-bucket/datasets/chat/train.jsonl
+  validation_path: s3://my-bucket/datasets/chat/validation.jsonl
+  max_seq_length: 4096
+storage:
+  endpoint_url: http://minio.internal:9000   # omit for AWS S3
+  region: us-east-1

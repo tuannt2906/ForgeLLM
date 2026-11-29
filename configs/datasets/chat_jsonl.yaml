@@ -1,0 +1,13 @@
+dataset:
+  format: chat
+  train_path: data/train.jsonl
+  validation_path: data/validation.jsonl
+  test_path: data/test.jsonl
+  max_seq_length: 4096
+  truncation: right
+  loss_masking: assistant_only
+  packing: false
+  quality:
+    dedup: normalized
+    max_invalid_fraction: 0.02
+    leakage_policy: error

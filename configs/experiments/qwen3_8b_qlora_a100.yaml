@@ -1,0 +1,15 @@
+# Reference experiment: Qwen3-8B QLoRA SFT on one A100 80GB.
+extends:
+  - ../hardware/a100_80gb.yaml
+  - ../models/qwen3_8b.yaml
+  - ../datasets/chat_jsonl.yaml
+  - ../training/qlora_sft.yaml
+  - ../evaluation/default.yaml
+experiment:
+  name: qwen3_8b_qlora_a100
+  seed: 42
+tracking:
+  backend: mlflow
+  experiment_name: qwen3_sft
+output:
+  directory: outputs/qwen3_8b_qlora_a100

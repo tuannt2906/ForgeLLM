@@ -1,0 +1,6 @@
+dataset:
+  format: instruction
+  train_path: data/alpaca_train.jsonl
+  validation_split: 0.05
+  max_seq_length: 2048
+  prompt_mode: chat_template

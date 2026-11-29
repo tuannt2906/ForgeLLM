@@ -1,0 +1,4 @@
+model:
+  name_or_path: tiiuae/Falcon3-7B-Instruct
+  revision: main
+  trust_remote_code: false

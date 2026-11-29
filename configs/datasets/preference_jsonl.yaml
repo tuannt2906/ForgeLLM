@@ -1,0 +1,5 @@
+dataset:
+  format: preference
+  train_path: data/pref_train.jsonl
+  validation_path: data/pref_validation.jsonl
+  max_seq_length: 2048
