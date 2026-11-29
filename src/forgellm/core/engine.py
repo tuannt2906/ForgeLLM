@@ -582,6 +582,110 @@ class TrainingEngine:
         store.save(record)
         return ref
 
+    @staticmethod
+    def _config_from_artifact(path: Path) -> tuple[ForgeConfig, ForgeConfig, Path]:
+        """(config used to load the weights, original training config, weights dir) for an exported artifact."""
+        import yaml
+
+        from forgellm.errors import ConfigError
+
+        cfg_file, meta_file = path / "training_config.yaml", path / "model_metadata.json"
+        if not (path.is_dir() and cfg_file.exists() and meta_file.exists()):
+            raise ConfigError(f"{path} is not an artifact exported by `finetune export` (needs training_config.yaml and model_metadata.json)")
+        original = config_from_dict(yaml.safe_load(cfg_file.read_text(encoding="utf-8")))
+        kind = json.loads(meta_file.read_text(encoding="utf-8")).get("artifact_kind")
+        load_cfg = original
+        if kind in {"merged", "full"}:  # the directory *is* a full model: load it as such (never re-quantized)
+            load_cfg = original.model_copy(update={
+                "training": original.training.model_copy(update={"method": "full"}),
+                "quantization": original.quantization.model_copy(update={"enabled": False}),
+                # resolve everything from the artifact itself: it must work offline and without the base model
+                "model": original.model.model_copy(update={"name_or_path": str(path), "revision": None, "local_files_only": True}),
+            })
+        if (path / "tokenizer_config.json").exists():  # the artifact's own tokenizer is authoritative
+            load_cfg = load_cfg.model_copy(update={"tokenizer": load_cfg.tokenizer.model_copy(update={"name_or_path": str(path)})})
+        return load_cfg, original, path
+
+    def generate(
+        self,
+        prompts: list[str],
+        *,
+        run_id: str | None = None,
+        artifact: str | Path | None = None,
+        system: str | None = None,
+        which: str = "auto",
+        checkpoint: str | Path | None = None,
+        max_new_tokens: int = 128,
+        temperature: float = 0.0,
+        compare_base: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Generate with a run's checkpoint or an exported artifact (no dataset needed); optionally also with the base model."""
+        from forgellm.config.runtime import GenerationConfig
+        from forgellm.errors import ConfigError
+        from forgellm.evaluation.engine import EvaluationEngine
+        from forgellm.evaluation.loading import device_for, load_base_model, load_tuned_model
+
+        if (run_id is None) == (artifact is None):
+            raise ConfigError("give exactly one of --run-id or --artifact")
+        if not prompts:
+            raise ConfigError("no prompt given (use --prompt or --prompt-file)")
+        if run_id is not None:
+            _store, record, run_dir, cfg = self._reopen(run_id)
+            original = cfg
+            manager = CheckpointManager(run_dir / "checkpoints", cfg.output.retention, config_hash=record.config_hash, run_id=record.run_id)
+            ck = Path(checkpoint) if checkpoint else self._pick_checkpoint(manager, which)
+            if ck is None or not ck.is_dir():
+                raise CheckpointNotFoundError(f"run {record.run_id} has no checkpoint to generate with")
+        else:
+            assert artifact is not None
+            cfg, original, ck = self._config_from_artifact(Path(artifact))
+
+        s = _Session()
+        s.system = detect_system(probe_torch=True)
+        self._resolve_model(cfg, s)
+        rep = CheckReport(title="hardware")
+        s.resolved = resolve_hardware(
+            cfg.hardware, s.system, rep,
+            model_attention=list(s.adapter.capabilities.attn_implementations),
+            recommended_attention=s.adapter.capabilities.recommended_attention,
+        )
+        rep.raise_if_failed(PreflightError)
+        s.bundle = load_tokenizer(cfg.tokenizer, cfg.model)
+        tok = s.bundle.tokenizer
+        model = load_tuned_model(cfg, s.resolved, s.adapter, tok, ck)
+        eng = EvaluationEngine(cfg, s.bundle, device_for(s.resolved))
+        eng.gen = GenerationConfig(
+            max_new_tokens=max_new_tokens, do_sample=temperature > 0, temperature=temperature if temperature > 0 else 1.0,
+            seed=cfg.evaluation.generation.seed,
+        )
+
+        def render(prompt: str) -> str:
+            if not s.bundle.has_chat_template:
+                return prompt
+            msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+            return str(tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))
+
+        results: list[dict[str, Any]] = []
+        try:
+            for p in prompts:
+                results.append({"prompt": p, "generation": eng.generate(model, render(p))})
+            if compare_base:
+                if hasattr(model, "disable_adapter"):
+                    with model.disable_adapter():
+                        for r in results:
+                            r["base_generation"] = eng.generate(model, render(r["prompt"]))
+                else:
+                    base = load_base_model(original, s.resolved, s.adapter, tok)
+                    try:
+                        for r in results:
+                            r["base_generation"] = eng.generate(base, render(r["prompt"]))
+                    finally:
+                        del base
+        finally:
+            del model
+            self._free_memory()
+        return results
+
     def _build_light_session(self, cfg: ForgeConfig, record: RunRecord, run_dir: Path, store: RunStore) -> _Session:
         """Session for evaluation of an existing run: no preflight failure on memory, data from cache."""
         s = _Session()

@@ -395,6 +395,44 @@ def export(
             c.print(f"[dim]{n}[/dim]")
 
 
+@app.command("generate")
+def generate(
+    run_id: Annotated[str | None, typer.Option("--run-id", help="Use a run's best/last checkpoint")] = None,
+    artifact: Annotated[Path | None, typer.Option("--artifact", help="Use an exported artifact directory (adapter, merged or full)")] = None,
+    prompt: Annotated[list[str], typer.Option("--prompt", "-p", help="Prompt (repeatable)")] = [],  # noqa: B006
+    prompt_file: Annotated[Path | None, typer.Option("--prompt-file", help="Text file with one prompt per line")] = None,
+    system: Annotated[str | None, typer.Option("--system", help="System message")] = None,
+    which: Annotated[str, typer.Option("--which", help="best | last | auto (with --run-id)")] = "auto",
+    checkpoint: Annotated[Path | None, typer.Option("--checkpoint")] = None,
+    max_new_tokens: Annotated[int, typer.Option("--max-new-tokens")] = 128,
+    temperature: Annotated[float, typer.Option("--temperature", help="0 = greedy (reproducible)")] = 0.0,
+    compare_base: Annotated[bool, typer.Option("--compare-base", help="Also generate with the base model")] = False,
+    as_json: JsonOpt = False,
+) -> None:
+    """Try a fine-tuned model: generate from a run's checkpoint or from an exported artifact."""
+    from forgellm import sdk
+
+    prompts = list(prompt)
+    if prompt_file is not None:
+        prompts += [ln.strip() for ln in prompt_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    _registry_note(render.console(stderr=True))
+    with render.stdout_to_stderr(as_json):
+        results = sdk.generate(
+            prompts, run_id=run_id, artifact=artifact, system=system, which=which, checkpoint=checkpoint,
+            max_new_tokens=max_new_tokens, temperature=temperature, compare_base=compare_base, runs_dir=State.runs_dir,
+        )
+    if as_json:
+        render.print_json(results)
+        return
+    c = render.console()
+    for r in results:
+        c.print(f"[bold]> {escape(r['prompt'])}[/bold]")
+        c.print(escape(r["generation"]))
+        if "base_generation" in r:
+            c.print(f"[dim]base model:[/dim] {escape(r['base_generation'])}")
+        c.print()
+
+
 @app.command("inspect-run")
 def inspect_run(run_id: RunIdOpt, as_json: JsonOpt = False) -> None:
     """Show everything recorded about a run: config, hardware, dataset, metrics, checkpoints, artifacts."""
