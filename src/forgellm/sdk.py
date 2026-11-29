@@ -28,6 +28,7 @@ __all__ = [
     "doctor",
     "evaluate",
     "export",
+    "init_config",
     "inspect_model",
     "inspect_run",
     "list_runs",
@@ -138,6 +139,36 @@ def _engine(runs_dir: str | Path | None) -> Any:
     from forgellm.core.engine import TrainingEngine
 
     return TrainingEngine(runs_dir=runs_dir)
+
+
+def init_config(
+    *, model: str, train: str, data_format: str = "chat", validation: str | None = None, test: str | None = None,
+    objective: str = "sft", method: str = "auto", name: str | None = None, seq_len: int = 2048,
+    revision: str | None = None, pin_revision: bool = True, offline: bool = False, trust_remote_code: bool = False,
+    output_dir: str | None = None, write_to: str | Path | None = None, force: bool = False,
+) -> dict[str, Any]:
+    """Build (and optionally write) a validated configuration for ``model`` + dataset from the detected hardware.
+
+    Returns ``{"config": dict, "yaml": str, "notes": [...], "method": ..., "fits": bool, "path": str | None}``.
+    """
+    from forgellm.errors import ConfigError
+    from forgellm.scaffold import build_config, render_yaml
+
+    cfg, rec, _validated, notes = build_config(
+        model=model, train=train, data_format=data_format, validation=validation, test=test, objective=objective, method=method,
+        name=name, seq_len=seq_len, revision=revision, pin_revision=pin_revision, offline=offline,
+        trust_remote_code=trust_remote_code, output_dir=output_dir,
+    )
+    text = render_yaml(cfg, notes, model=model)
+    path: str | None = None
+    if write_to is not None:
+        p = Path(write_to)
+        if p.exists() and not force:
+            raise ConfigError(f"{p} already exists (use --force to overwrite)")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        path = str(p)
+    return {"config": cfg, "yaml": text, "notes": notes, "method": rec.method, "fits": rec.fits, "path": path}
 
 
 def preflight(cfg: ForgeConfig | str | Path, *, overrides: list[str] | None = None, runs_dir: str | Path | None = None) -> Any:
