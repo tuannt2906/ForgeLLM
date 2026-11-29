@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HF_HUB_OFFLINE: "1"            # tests use tiny local models: any accidental download must fail
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+  TOKENIZERS_PARALLELISM: "false"
+
+jobs:
+  lint-and-types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install (CPU PyTorch, tested versions)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -c constraints/tested-cpu-py311-win.txt -e ".[train,data,tracking,dev]"
+      - run: ruff check src tests
+      - run: python -m mypy
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    # 3.12 is *allowed* by the project but was never part of the tested set: report it, do not block on it
+    continue-on-error: ${{ matrix.python-version != '3.11' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install (CPU PyTorch, tested versions)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -c constraints/tested-cpu-py311-win.txt -e ".[train,data,tracking,dev]"
+      - name: finetune doctor
+        run: finetune doctor
+      - name: Test-suite (CPU; GPU tests skip themselves; includes the 2-process gloo DDP test on Linux)
+        run: python -m pytest tests -q -rs -p no:cacheprovider
+      - name: CLI smoke test (tiny model, no downloads)
+        run: |
+          python scripts/make_tiny_model.py --out models_local/tiny-llama --data-dir examples/tiny_cpu/data
+          finetune train --config examples/tiny_cpu/sft_lora.yaml
+          finetune list-runs
