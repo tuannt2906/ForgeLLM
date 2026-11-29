@@ -36,7 +36,9 @@ def test_sft_lora_end_to_end(engine: TrainingEngine, cfg_factory: Any, tmp_path:
     assert rec.config_hash == cfg.config_hash() and rec.hardware_profile == "cpu_test"
     assert rec.start_time and rec.end_time and rec.duration_s and rec.duration_s > 0
     assert rec.global_step == 4 and rec.train_loss is not None and rec.eval_loss is not None
-    assert rec.software_versions["torch"] and rec.git_commit is None  # not a git repo -> degrades to null
+    assert rec.software_versions["torch"]
+    # git metadata: a 40-hex commit inside a repository, null (never an error) outside one
+    assert rec.git_commit is None or (len(rec.git_commit) == 40 and rec.git_dirty is not None)
     for name in ("run.json", "config.resolved.yaml", "environment.json", "preflight.json", "metrics.jsonl", "evaluation_report.json"):
         assert (run_dir / name).exists(), name
 
