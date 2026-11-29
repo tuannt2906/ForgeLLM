@@ -1,4 +1,4 @@
-# Verification report (v0.1.0, 2026-11-29)
+# Verification report (v0.2.0, 2026-11-29)
 
 What was actually run, with the numbers, and what was *not*. Companion to `docs/architecture/IMPLEMENTATION_ROADMAP.md`
 (per-criterion status) and `DEPENDENCY_MATRIX.md` (versions). Nothing below is extrapolated: items not listed under
@@ -15,7 +15,7 @@ What was actually run, with the numbers, and what was *not*. Companion to `docs/
 
 ## 2. Automated test-suite (Environment A, final run)
 
-**187 passed, 6 skipped, 0 failed** (193 collected, ~100 s). ruff: clean. mypy: clean (93 source files, ~10.4k lines; tests ~2.9k lines).
+**204 passed, 6 skipped, 0 failed** (210 collected, ~127 s). ruff: clean. mypy: clean (93 source files, ~10.4k lines; tests ~2.9k lines).
 The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in Environment B) and the 2-process distributed test
 (`gloo` unusable on this machine).
 
@@ -35,6 +35,8 @@ The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in
 | `integration/test_requirement_gaps.py` | 10 | simulated CUDA OOM, best checkpoint, early stopping + load-best, retention in a real run, streaming, merged export on finish, dtype honoured, data gates |
 | `integration/test_formats_and_options_e2e.py` | 9 | instruction/prompt_completion (plain + chat), CSV + `column_mapping`, Parquet, gradient checkpointing, warmup steps, epoch strategies, CRLF/BOM |
 | `integration/test_bug_fixes.py` | 12 | regression tests for the bugs in section 5 |
+| `unit/test_scaffold.py` | 12 | `finetune init`: method/batch recommendation under different memory budgets, qlora requirements, revision pinning, generated config validity, CLI + dry-run (added in 0.2.0) |
+| `integration/test_generate.py` | 5 | `finetune generate` from a run and from adapter/merged artifacts, determinism, base comparison, argument errors, CLI (added in 0.2.0) |
 | `integration/test_distributed_cpu.py` | 1 (skipped) | 2-process DDP; for Linux |
 | `hardware/test_hardware_runtime.py` | 9 | nvidia-smi parsing (old/new drivers) on CPU; 5 `gpu` tests: CUDA detection, bf16 capability, memory reporting, bitsandbytes config, single-GPU LoRA + **QLoRA** smoke |
 
