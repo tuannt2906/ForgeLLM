@@ -24,7 +24,7 @@ The latest PyPI releases at the time of writing (transformers 5.x, TRL 1.x, PyTo
 | pydantic / typer / rich | 2.14.4 / 0.29.3 / 15.0.0 | same |
 | mlflow | mlflow-skinny 3.18.0 | mlflow-skinny 3.18.0 |
 | boto3 / pyarrow / numpy | 1.44.13 / 26.0.1 / 2.4.6 | same |
-| What ran | full suite (latest run, 192 tests): 186 passed, 6 skipped (the 5 GPU tests + the 2-process test) | `tests/hardware` (9 passed) and a real Qwen3-0.6B QLoRA run via the CLI. A full-suite run in this environment gave 163 passed / **1 failed** (a CPU-only assumption in the benchmark test that exposed `GPUMonitor` reporting CUDA numbers for a CPU run; fixed); only the two affected test files (14 tests) were re-run there afterwards - the rest of the suite was **not** re-run on CUDA torch after later changes |
+| What ran | full suite (latest run, 193 tests): 187 passed, 6 skipped (the 5 GPU tests + the 2-process test) | `tests/hardware` (9 passed) and a real Qwen3-0.6B QLoRA run via the CLI. A full-suite run in this environment gave 163 passed / **1 failed** (a CPU-only assumption in the benchmark test that exposed `GPUMonitor` reporting CUDA numbers for a CPU run; fixed); only the two affected test files (14 tests) were re-run there afterwards - the rest of the suite was **not** re-run on CUDA torch after later changes |
 
 Not executed anywhere: **A100**, Linux, CUDA 12.x on Ampere, **bf16**, FlashAttention-2, multi-GPU, DeepSpeed/FSDP, a real
 S3/MinIO/HDFS server, Docker build.

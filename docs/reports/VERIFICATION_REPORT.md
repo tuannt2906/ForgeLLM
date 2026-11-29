@@ -15,7 +15,7 @@ What was actually run, with the numbers, and what was *not*. Companion to `docs/
 
 ## 2. Automated test-suite (Environment A, final run)
 
-**186 passed, 6 skipped, 0 failed** (192 collected, ~98 s). ruff: clean. mypy: clean (93 source files, ~10.4k lines; tests ~2.9k lines).
+**187 passed, 6 skipped, 0 failed** (193 collected, ~100 s). ruff: clean. mypy: clean (93 source files, ~10.4k lines; tests ~2.9k lines).
 The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in Environment B) and the 2-process distributed test
 (`gloo` unusable on this machine).
 
@@ -27,7 +27,7 @@ The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in
 | `unit/test_tokenization.py` | 22 | assistant-only masking, EOS/BOS/pad/truncation/attention-mask behaviour, double-BOS, pad==EOS, `{% generation %}` masks, `content_anchor` (incl. answers that occur inside the scaffold), packing |
 | `unit/test_model_families.py` | 20 | registry/plugins/generic fallback, forward+backward+LoRA for all 12 declared model types, `min_transformers`, remote-code opt-in, `inspect-model` |
 | `unit/test_storage.py` | 15 | one contract suite over Local, S3 (in-memory client), HDFS (pyarrow chroot FS); marker-last publication, checksum failures, missing optional deps |
-| `unit/test_runtime_components.py` | 17 | checkpoint manager/retention, run store, trackers incl. **real MLflow client**, distributed backend, callbacks, OOM diagnostics, lazy-import guarantee |
+| `unit/test_runtime_components.py` | 18 | checkpoint manager/retention, run store, trackers incl. **real MLflow client**, distributed backend, callbacks, OOM diagnostics, lazy-import guarantee |
 | `unit/test_paths_hf_mlflow.py` | 4 | path absolutization, `hf://` reader (stand-in for the Hub), MLflow default-store selection, missing dataset = DataError |
 | `integration/test_sft_lifecycle.py` | 7 | train → checkpoints → evaluate → export (adapter/merged), graceful interrupt → resume, failure recording |
 | `integration/test_methods_and_objectives.py` | 6 | full fine-tuning, CPT, packing, DPO, ORPO, KTO |
