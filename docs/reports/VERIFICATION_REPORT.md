@@ -1,0 +1,121 @@
+# Verification report (v0.1.0, 2026-11-29)
+
+What was actually run, with the numbers, and what was *not*. Companion to `docs/architecture/IMPLEMENTATION_ROADMAP.md`
+(per-criterion status) and `DEPENDENCY_MATRIX.md` (versions). Nothing below is extrapolated: items not listed under
+"Executed" were not executed.
+
+## 1. Environment
+
+| | |
+|---|---|
+| Machine | Windows 11 Pro, Intel i5-12600K (10c/16t), 16 GB RAM, NVIDIA GeForce RTX 2060 6 GB (Turing, cc 7.5, no native bf16), driver 610.88 |
+| Environment A (CPU) | Python 3.11.9, torch 2.8.0 (CPU), transformers 4.57.6, TRL 0.24.0, PEFT 0.17.1, Accelerate 1.10.1, datasets 4.8.5, MLflow-skinny 3.18.0 |
+| Environment B (GPU) | same libraries with torch 2.8.0+cu126 and bitsandbytes 0.49.2 (created for the GPU runs, deleted afterwards) |
+| **Not available** | NVIDIA A100, Linux, Ampere/Hopper GPUs, multi-GPU, FlashAttention, S3/MinIO/HDFS servers, Docker build |
+
+## 2. Automated test-suite (Environment A, final run)
+
+**186 passed, 6 skipped, 0 failed** (192 collected, ~98 s). ruff: clean. mypy: clean (93 source files, ~10.4k lines; tests ~2.9k lines).
+The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in Environment B) and the 2-process distributed test
+(`gloo` unusable on this machine).
+
+| Area | Tests | What it proves |
+|---|---:|---|
+| `unit/test_config.py` | 27 | schema, cross-section rules, `extends`, env interpolation, overrides, secret rejection, **the requirements' example YAML loads unchanged** |
+| `unit/test_hardware.py` | 14 | profiles/auto-selection, precision + attention resolution (hardware ∩ model family), memory estimator components, preflight fail-early cases, tested-vs-allowed versions |
+| `unit/test_data_pipeline.py` | 14 | every row accounted for, null/empty/duplicate/leakage handling, deterministic hash splits, fingerprints/cache, packing, jsonl/json/csv/parquet readers |
+| `unit/test_tokenization.py` | 22 | assistant-only masking, EOS/BOS/pad/truncation/attention-mask behaviour, double-BOS, pad==EOS, `{% generation %}` masks, `content_anchor` (incl. answers that occur inside the scaffold), packing |
+| `unit/test_model_families.py` | 20 | registry/plugins/generic fallback, forward+backward+LoRA for all 12 declared model types, `min_transformers`, remote-code opt-in, `inspect-model` |
+| `unit/test_storage.py` | 15 | one contract suite over Local, S3 (in-memory client), HDFS (pyarrow chroot FS); marker-last publication, checksum failures, missing optional deps |
+| `unit/test_runtime_components.py` | 17 | checkpoint manager/retention, run store, trackers incl. **real MLflow client**, distributed backend, callbacks, OOM diagnostics, lazy-import guarantee |
+| `unit/test_paths_hf_mlflow.py` | 4 | path absolutization, `hf://` reader (stand-in for the Hub), MLflow default-store selection, missing dataset = DataError |
+| `integration/test_sft_lifecycle.py` | 7 | train → checkpoints → evaluate → export (adapter/merged), graceful interrupt → resume, failure recording |
+| `integration/test_methods_and_objectives.py` | 6 | full fine-tuning, CPT, packing, DPO, ORPO, KTO |
+| `integration/test_resume_equivalence_and_cli.py` | 5 | **resumed weights == uninterrupted weights (max abs diff < 1e-6)**, full CLI flow with exit codes and `--json`, benchmark, object-storage upload (in-memory) |
+| `integration/test_requirement_gaps.py` | 10 | simulated CUDA OOM, best checkpoint, early stopping + load-best, retention in a real run, streaming, merged export on finish, dtype honoured, data gates |
+| `integration/test_formats_and_options_e2e.py` | 9 | instruction/prompt_completion (plain + chat), CSV + `column_mapping`, Parquet, gradient checkpointing, warmup steps, epoch strategies, CRLF/BOM |
+| `integration/test_bug_fixes.py` | 12 | regression tests for the bugs in section 5 |
+| `integration/test_distributed_cpu.py` | 1 (skipped) | 2-process DDP; for Linux |
+| `hardware/test_hardware_runtime.py` | 9 | nvidia-smi parsing (old/new drivers) on CPU; 5 `gpu` tests: CUDA detection, bf16 capability, memory reporting, bitsandbytes config, single-GPU LoRA + **QLoRA** smoke |
+
+## 3. Real-model and real-GPU results
+
+All on the RTX 2060 (Environment B) unless stated.
+
+### 3.1 `inspect-model Qwen/Qwen3-8B` (config + tokenizer only, network)
+- family `qwen`, model_type `qwen3`, tier 1, support level `declared`; **8.191 B parameters**; structure validated on the meta device.
+- LoRA targets resolved: `q_proj k_proj v_proj o_proj gate_proj up_proj down_proj`.
+- Memory estimates (seq 4096, batch 1, gradient checkpointing, 80 GB budget): full **76.5 GB (tight)**, LoRA 26.7 GB (fits), QLoRA 16.1 GB (fits) — *estimates, low confidence*.
+- Tokenizer `Qwen2TokenizerFast`, vocab 151,669, pad `<|endoftext|>`, EOS `<|im_end|>`, chat template present.
+- The real template **re-renders earlier assistant turns without `<think>` blocks**; the strict prefix check rejected it, which led to the `content_anchor`
+  strategy (section 5). After the fix the template self-test passes and short answers (`a`, `end`, `assistant`, `4.`) train exactly `answer<|im_end|>` per assistant turn.
+
+### 3.2 Real training run: Qwen3-0.6B, QLoRA, via the CLI (`finetune train`)
+| Item | Value |
+|---|---|
+| Resolved hardware | profile `generic_cuda`, precision **fp16** (auto: Turing has no bf16), attention **sdpa**, 4-bit NF4 + double quantization |
+| Preflight | all checks passed; memory estimate 3.4 GB vs 4.1 GB budget (82 %, "fits") |
+| Trainable parameters | 10,092,544 of 606,142,464 (1.665 %), LoRA r=16 on 7 projection types |
+| Run | 30 optimizer steps (batch 4 × grad-accum 2, seq 192, gradient checkpointing, `paged_adamw_8bit`), checkpoints at steps 15 and 30 (73.7 MB each) |
+| Training time | 29.5 s train runtime (55.9 s whole run incl. evaluation and export), ≈ 350–365 tokens/s |
+| fp16 loss-scaling | one tolerated `grad_norm=inf` at step 1 (GradScaler search), recovered |
+| Eval loss (training-time) | 2.6e-4 (step 15) → 1.25e-4 (step 30) |
+| Final evaluation (best checkpoint reloaded from disk, 4-bit) | validation loss 1.26e-4 / ppl 1.0001; test loss 1.20e-4 / ppl 1.0001 |
+| Base model on the same sets | validation loss 2.750 / ppl 15.64; test loss 2.568 / ppl 13.03 |
+| Export | `adapter/v1`, 12 files, manifest + sha256 |
+
+**Interpretation limits:** the dataset is a synthetic arithmetic template ("The answer is N."); the near-zero loss shows the pipeline learns and evaluates
+correctly, **not** that the model improved on anything useful. The 6.4 GB card restricts this to a 0.6 B model.
+
+### 3.3 `finetune benchmark` (same config, 6 steps)
+Mean step time 0.956 s, 384.2 tokens/s, **peak GPU memory 1.53 GB** (`torch.cuda.max_memory_allocated`) vs. estimator 3.40 GB (ratio 0.45).
+The estimator is conservative here (it adds a fixed 1.2 GB CUDA-context margin and fragmentation that `max_memory_allocated` does not count) and has
+been compared with exactly this one measurement.
+
+### 3.4 CPU lifecycle demo (`examples/tiny_cpu`, tiny random llama)
+20 steps in ≈ 5.5 s; eval loss 5.74 vs base 5.98 on validation (delta −0.237); merged export verified against the adapter model (max |Δlogit| = 8.9e-8).
+
+## 4. Not executed (please validate on the target)
+
+| Item | Why | How to validate |
+|---|---|---|
+| NVIDIA **A100 80GB**, bf16, FlashAttention-2, Ampere+ kernels | hardware not available | `finetune doctor`; `pytest -m gpu tests/hardware -rs`; `finetune train -c configs/experiments/qwen3_8b_qlora_a100.yaml --dry-run`; `finetune benchmark …` |
+| Linux, CUDA 12.x on Ampere, bitsandbytes on cc 8.0 | Windows-only machine | same as above |
+| Multi-GPU / 2-process DDP | gloo cannot resolve a device on this Windows host (both ranks reached process-group init) | `pytest -m slow tests/integration/test_distributed_cpu.py` on Linux, then `accelerate launch …` |
+| DeepSpeed, FSDP | planned, rejected with an explicit message | — |
+| Real S3 / MinIO / HDFS servers | no servers | `docker compose -f docker/compose.yaml up -d`, then a run with `storage.artifact_uri` |
+| `hf://` datasets against the real Hub; SQLite MLflow store | only stand-ins / selection logic tested | one dry run each |
+| Docker image | not built | `docker build -t forgellm .` and `docker run --gpus all forgellm doctor` |
+| Real models other than Qwen3 | only Qwen3 ids were resolved (config/tokenizer of 8B, weights of 0.6B) | `finetune inspect-model --model <id>` and a short smoke run per family |
+| Real (not simulated) CUDA OOM | not provoked | the OOM path is covered with a simulated `torch.OutOfMemoryError` |
+
+## 5. Bugs found and fixed (with regression tests)
+
+Found by running real flows rather than by reading code. "Test" = the test that fails without the fix.
+
+| # | Bug | Found by | Fix | Test |
+|---|---|---|---|---|
+| 1 | CLI turned every `Exit(n)` into exit code 0 (Click returns the code with `standalone_mode=False`); usage errors not caught (Typer vendors click) | CLI exit-code test | return value honoured, duck-typed usage errors | `test_cli_full_flow_exit_codes_and_json` |
+| 2 | HF's `PrinterCallback` printed raw log dicts to stdout, corrupting `--json` | CLI `--json` test | callback removed; stdout redirected during JSON commands | same |
+| 3 | Failed data builds were marked complete in the cache; `validate-data` exited 0 on data `train` rejects | review | gate persisted (`gate_failure`), failed builds kept as `*.failed`, never complete | `test_failed_data_gate_is_never_cached_and_validate_agrees`, `test_validate_data_cli_exits_4…` |
+| 4 | Real Qwen3 chat template rejected by the strict prefix check | real model inspection | `content_anchor` fallback | `test_content_anchor_handles_templates_that_rerender_history` |
+| 5 | First `content_anchor` mislabelled scaffold text for short answers (`a` → `<|im_start|>an`) | review → failing test | scaffold derived from placeholder render; content-dependent templates fail loudly | `test_content_anchor_is_not_fooled_by_contents_that_appear_in_the_scaffold` |
+| 6 | `attention: auto` ignored the model family (e.g. Gemma 2 should use eager) | review | resolved over hardware ∩ family, family recommendation first | `test_attention_auto_is_resolved_over_hardware_and_model_family` |
+| 7 | MLflow ≥ 3 rejects the plain file store (default URI would crash) | real MLflow client | SQLite default, explicit opt-in file-store fallback with warning | `test_mlflow_tracker_real_file_store`, `test_mlflow_default_store_selection` |
+| 8 | HDFS `copy()` did not create the destination directory | storage contract test | create parent first | `test_backend_contract[hdfs]` |
+| 9 | Checkpoint uploads were not namespaced by run id (runs would overwrite each other) | integration test | prefix `…/<run_id>/checkpoints/…` | `test_checkpoint_and_artifact_upload_to_object_storage` |
+| 10 | Model-only "final" checkpoints were offered for resume and crashed HF | integration test | `resumable` flag (needs `trainer_state.json`) | `test_resume_without_checkpoint_fails_clearly` |
+| 11 | `torch.cuda.reset_peak_memory_stats(i)` fails before CUDA init | first real GPU run | lazy `torch.cuda.init()` in `GPUMonitor` | `test_gpu_memory_reporting_tracks_allocations` |
+| 12 | NaN guard killed a healthy fp16 run (transient `grad_norm=inf` from the GradScaler) | real fp16 run | loss fatal immediately; grad-norm overflow tolerated up to 30 (fp16 only) | `test_nan_guard_tolerates_fp16_loss_scale_search_but_not_bad_loss` |
+| 13 | `GPUMonitor` reported CUDA numbers for a CPU run | CUDA-env full-suite run | `enabled=False` unless the resolved device is CUDA | `test_benchmark_reports_throughput_and_estimate` |
+| 14 | `bitsandbytes` 0.50 pulled torch 2.15 over the pinned CUDA build and broke the environment | GPU env setup | extra bounded `<0.50` | `pyproject.toml` |
+| 15 | Windows: directory rename randomly failed with `PermissionError` | flaky tests | `robust_replace` with retry | `test_cache_reuse_*` (no longer flaky) |
+| 16 | Relative local paths in the stored config broke `resume`/`evaluate` from another directory | review | paths absolutized at run creation | `test_resume_and_evaluate_work_from_a_different_working_directory` |
+| 17 | `--run-id` accepted path separators / `..` (directory escape) | review | strict `[A-Za-z0-9_.-]` validation | `test_run_id_must_be_a_safe_name` |
+| 18 | Reusing a `--run-id` raised a raw `FileExistsError` traceback | review | `RunExistsError` with guidance (exit 2) | `test_reusing_a_run_id_is_a_clear_error_not_a_traceback` |
+| 19 | Tokenizer remote-code failure gave no hint that `tokenizer.trust_remote_code` is separate; `inspect-model` ignored `--trust-remote-code` for the tokenizer probe | review | hint + parameter passed | `test_tokenizer_remote_code_hint`, `test_inspect_model_passes_trust_remote_code…` |
+| 20 | `evaluate` printed a guessed report path | review | real path from the run record | `test_evaluate_cli_prints_the_real_report_path` |
+| 21 | Missing local dataset file exited 7 (storage) instead of 4 (data) | CLI error probe | `DataError` | `test_missing_local_dataset_is_a_data_error_not_a_storage_error` |
+
+Limitations that are **not** bugs but remain: single memory-estimator measurement; packing without FlashAttention-2 allows cross-example attention (preflight warns);
+dedup/leakage hashes live in RAM (very large corpora need a disk-backed index); tier-2/3 architectures have no trainer.
