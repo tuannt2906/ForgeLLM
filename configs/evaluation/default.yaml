@@ -1,0 +1,10 @@
+evaluation:
+  enabled: true
+  use_splits: [validation, test]
+  compare_with_base: true
+  num_samples: 5
+  batch_size: 4
+  generation:
+    max_new_tokens: 256
+    do_sample: false
+    seed: 0

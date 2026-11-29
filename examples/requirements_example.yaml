@@ -1,0 +1,46 @@
+experiment:
+  name: qwen_sft_a100
+  seed: 42
+
+hardware:
+  profile: a100_80gb
+  precision: bf16
+
+model:
+  name_or_path: Qwen/Qwen3-8B
+  revision: main
+  trust_remote_code: false
+
+dataset:
+  train_path: data/train.jsonl
+  validation_path: data/validation.jsonl
+  format: chat
+  max_seq_length: 4096
+
+training:
+  method: qlora
+  epochs: 3
+  learning_rate: 0.0002
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 16
+  gradient_checkpointing: true
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+
+quantization:
+  enabled: true
+  bits: 4
+  quant_type: nf4
+  double_quant: true
+
+tracking:
+  backend: mlflow
+  experiment_name: qwen_sft
+
+output:
+  directory: outputs/qwen_sft
+  save_strategy: steps
+  save_steps: 200

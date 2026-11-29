@@ -1,0 +1,32 @@
+training:
+  objective: sft
+  method: qlora
+  epochs: 3
+  learning_rate: 0.0002
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 4
+  gradient_checkpointing: true
+  warmup_ratio: 0.03
+  lr_scheduler: cosine
+  optimizer: paged_adamw_8bit
+  eval_strategy: steps
+  eval_steps: 200
+  logging_steps: 10
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: auto
+quantization:
+  enabled: true
+  bits: 4
+  quant_type: nf4
+  double_quant: true
+  compute_dtype: auto
+output:
+  save_strategy: steps
+  save_steps: 200
+  retention:
+    keep_last: 3
+    keep_best: true
+  export_on_finish: [adapter]

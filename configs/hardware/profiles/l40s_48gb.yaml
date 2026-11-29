@@ -1,0 +1,13 @@
+# Example CUSTOM hardware profile. Use with:
+#   hardware: { profile: l40s_48gb, profile_path: configs/hardware/profiles/l40s_48gb.yaml }
+name: l40s_48gb
+description: NVIDIA L40S 48GB (Ada, BF16, FlashAttention-2 capable)
+device: cuda
+min_vram_gb: 40
+preferred_precision: bf16
+fallback_precisions: [fp16, fp32]
+attention_priority: [flash_attention_2, sdpa, eager]
+tf32: true
+vram_headroom_fraction: 0.10
+dataloader_workers: 4
+match_gpu_names: [L40S]

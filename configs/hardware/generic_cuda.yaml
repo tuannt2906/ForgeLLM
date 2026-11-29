@@ -1,0 +1,6 @@
+# Any CUDA GPU: BF16 when the GPU supports it, otherwise FP16.
+hardware:
+  profile: generic_cuda
+  precision: auto
+  attention: auto
+  memory_check: enforce

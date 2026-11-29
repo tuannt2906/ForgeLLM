@@ -1,0 +1,18 @@
+# Full fine-tuning of an ~8B model needs an 8-bit optimizer + checkpointing on 80GB; check `finetune train --dry-run`.
+training:
+  objective: sft
+  method: full
+  epochs: 2
+  learning_rate: 0.00001
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 16
+  gradient_checkpointing: true
+  optimizer: paged_adamw_8bit
+  eval_strategy: steps
+  eval_steps: 200
+output:
+  save_strategy: steps
+  save_steps: 200
+  retention:
+    keep_last: 2
+  export_on_finish: [full]

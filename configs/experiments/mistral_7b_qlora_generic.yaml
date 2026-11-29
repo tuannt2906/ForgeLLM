@@ -1,0 +1,10 @@
+# Any CUDA GPU with >= 24GB: precision/attention are resolved from the detected hardware.
+extends:
+  - ../hardware/generic_cuda.yaml
+  - ../models/mistral_7b.yaml
+  - ../datasets/chat_jsonl.yaml
+  - ../training/qlora_sft.yaml
+experiment:
+  name: mistral_7b_qlora
+output:
+  directory: outputs/mistral_7b_qlora

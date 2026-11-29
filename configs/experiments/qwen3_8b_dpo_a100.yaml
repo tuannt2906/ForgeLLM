@@ -1,0 +1,10 @@
+extends:
+  - ../hardware/a100_80gb.yaml
+  - ../models/qwen3_8b.yaml
+  - ../datasets/preference_jsonl.yaml
+  - ../training/dpo_lora.yaml
+  - ../evaluation/default.yaml
+experiment:
+  name: qwen3_8b_dpo_a100
+output:
+  directory: outputs/qwen3_8b_dpo_a100

@@ -1,0 +1,10 @@
+extends:
+  - ../hardware/a100_80gb.yaml
+  - ../models/llama3_1_8b.yaml
+  - ../datasets/chat_jsonl.yaml
+  - ../training/lora_sft.yaml
+  - ../evaluation/default.yaml
+experiment:
+  name: llama31_8b_lora_a100
+output:
+  directory: outputs/llama31_8b_lora_a100

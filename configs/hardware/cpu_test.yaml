@@ -1,0 +1,6 @@
+# CPU-only profile for tiny test models.
+hardware:
+  profile: cpu_test
+  precision: fp32
+  attention: sdpa
+  memory_check: warn

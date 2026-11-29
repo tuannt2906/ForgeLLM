@@ -1,0 +1,16 @@
+training:
+  objective: orpo
+  method: lora
+  epochs: 1
+  learning_rate: 0.000008
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8
+  gradient_checkpointing: true
+  preference:
+    beta: 0.1
+lora:
+  r: 16
+  alpha: 32
+output:
+  save_strategy: steps
+  save_steps: 200

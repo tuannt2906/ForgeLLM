@@ -1,0 +1,7 @@
+# Reference profile: NVIDIA A100 80GB (BF16, FlashAttention-2 -> SDPA fallback). Preferences only.
+hardware:
+  profile: a100_80gb
+  precision: bf16
+  attention: auto
+  memory_check: enforce
+  min_free_disk_gb: 20

@@ -1,0 +1,4 @@
+model:
+  name_or_path: Qwen/Qwen3-8B
+  revision: main          # PIN to a commit hash for reproducible runs
+  trust_remote_code: false

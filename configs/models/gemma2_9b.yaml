@@ -1,0 +1,7 @@
+# Gemma 2 is trained with eager attention (soft-capping).
+model:
+  name_or_path: google/gemma-2-9b-it
+  revision: main
+  trust_remote_code: false
+hardware:
+  attention: eager

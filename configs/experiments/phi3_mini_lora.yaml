@@ -1,0 +1,9 @@
+extends:
+  - ../hardware/generic_cuda.yaml
+  - ../models/phi3_mini.yaml
+  - ../datasets/instruction_jsonl.yaml
+  - ../training/lora_sft.yaml
+experiment:
+  name: phi3_mini_lora
+output:
+  directory: outputs/phi3_mini_lora
