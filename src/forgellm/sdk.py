@@ -28,6 +28,7 @@ __all__ = [
     "doctor",
     "evaluate",
     "export",
+    "generate",
     "init_config",
     "inspect_model",
     "inspect_run",
@@ -196,6 +197,18 @@ def evaluate(run_id: str, *, which: str = "auto", checkpoint: str | Path | None 
 def export(run_id: str, fmt: str = "adapter", *, which: str = "auto", checkpoint: str | Path | None = None,
            runs_dir: str | Path | None = None) -> Any:
     return _engine(runs_dir).export(run_id, fmt, which=which, checkpoint=checkpoint)
+
+
+def generate(
+    prompts: list[str], *, run_id: str | None = None, artifact: str | Path | None = None, system: str | None = None,
+    which: str = "auto", checkpoint: str | Path | None = None, max_new_tokens: int = 128, temperature: float = 0.0,
+    compare_base: bool = False, runs_dir: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Generate text with a run's checkpoint (``run_id``) or an exported artifact directory (``artifact``)."""
+    return _engine(runs_dir).generate(
+        prompts, run_id=run_id, artifact=artifact, system=system, which=which, checkpoint=checkpoint,
+        max_new_tokens=max_new_tokens, temperature=temperature, compare_base=compare_base,
+    )
 
 
 def benchmark(cfg: ForgeConfig | str | Path, *, steps: int = 10, overrides: list[str] | None = None,
