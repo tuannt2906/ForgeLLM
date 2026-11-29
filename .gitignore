@@ -1,0 +1,30 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# runtime state
+runs/
+outputs/
+mlruns/
+.forgellm_cache/
+*.log
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# local model / data
+models_local/
+*.safetensors
+*.bin
+*.pt
