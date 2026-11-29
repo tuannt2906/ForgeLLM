@@ -296,3 +296,9 @@ def test_nan_guard_tolerates_fp16_loss_scale_search_but_not_bad_loss() -> None:
         cb.on_log(None, state, "ctl", logs={"loss": 2.0, "grad_norm": float("inf")})
     with pytest.raises(NonFiniteLossError, match="loss"):  # a non-finite LOSS is always fatal, even in fp16
         NaNGuardCallback(tolerate_grad_overflows=30).on_log(None, state, "ctl", logs={"loss": float("nan")})
+
+
+def test_git_info_degrades_to_null_outside_a_repository(tmp_path: Path) -> None:
+    from forgellm.core.env import git_info
+
+    assert git_info(tmp_path) == (None, None)  # tmp dirs are not inside a git repository
