@@ -3,7 +3,7 @@
 Status legend - **E**: *executed* here (test or real run) - **I**: implemented, **not executed** in this environment (needs the
 A100/Linux/real servers) - **P**: planned, not implemented.
 
-Evidence environments: A = Windows/Python 3.11/CPU torch (187 tests passed, 6 skipped); B = same machine + RTX 2060 6 GB with
+Evidence environments: A = Windows/Python 3.11/CPU torch (204 tests passed, 6 skipped); B = same machine + RTX 2060 6 GB with
 CUDA torch 2.8.0+cu126 and bitsandbytes 0.49.2 (see `DEPENDENCY_MATRIX.md`). **The A100 target has not been available.**
 
 The original rule "wait for architecture approval" was superseded by the owner's instruction to build the whole system and to improve the
