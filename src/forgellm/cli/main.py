@@ -155,6 +155,45 @@ def list_models(as_json: JsonOpt = False) -> None:
 
 
 # ============================================================================= config & data
+@app.command("init")
+def init(
+    model: Annotated[str, typer.Option("--model", help="Hugging Face model id or local directory")],
+    train: Annotated[str, typer.Option("--train", help="Training data: path or s3:// hdfs:// hf:// URI")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="Where to write the YAML")] = Path("finetune.yaml"),
+    data_format: Annotated[str, typer.Option("--format", help="chat | instruction | prompt_completion | preference | kto | text")] = "chat",
+    validation: Annotated[str | None, typer.Option("--validation")] = None,
+    test: Annotated[str | None, typer.Option("--test")] = None,
+    objective: Annotated[str, typer.Option("--objective", help="sft | cpt | dpo | orpo | kto")] = "sft",
+    method: Annotated[str, typer.Option("--method", help="auto | lora | qlora | full (auto never picks full)")] = "auto",
+    name: Annotated[str | None, typer.Option("--name")] = None,
+    seq_len: Annotated[int, typer.Option("--seq-len")] = 2048,
+    revision: Annotated[str | None, typer.Option("--revision")] = None,
+    pin_revision: Annotated[bool, typer.Option("--pin-revision/--no-pin-revision", help="Resolve the Hub revision to a commit hash")] = True,
+    offline: Annotated[bool, typer.Option("--offline")] = False,
+    trust_remote_code: Annotated[bool, typer.Option("--trust-remote-code")] = False,
+    output_dir: Annotated[str | None, typer.Option("--output-dir")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing file")] = False,
+    as_json: JsonOpt = False,
+) -> None:
+    """Generate a validated config for MODEL + dataset from the detected hardware (then run `train --dry-run`)."""
+    from forgellm import sdk
+
+    with render.stdout_to_stderr(as_json):
+        res = sdk.init_config(
+            model=model, train=train, data_format=data_format, validation=validation, test=test, objective=objective,
+            method=method, name=name, seq_len=seq_len, revision=revision, pin_revision=pin_revision, offline=offline,
+            trust_remote_code=trust_remote_code, output_dir=output_dir, write_to=out, force=force,
+        )
+    if as_json:
+        render.print_json({k: v for k, v in res.items() if k != "yaml"})
+        return
+    c = render.console()
+    c.print(f"[bold]wrote[/bold] {res['path']}  (method: [bold]{res['method']}[/bold], memory estimate fits: {res['fits']})")
+    for n in res["notes"]:
+        c.print(f"  - {escape(n)}")
+    c.print(f"next: [bold]finetune train -c {res['path']} --dry-run[/bold]")
+
+
 @app.command("show-config")
 def show_config(config: ConfigOpt, sets: SetOpt = [], as_json: JsonOpt = False) -> None:  # noqa: B006
     """Print the fully resolved configuration (no hidden defaults) and its hash."""
