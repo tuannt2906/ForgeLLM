@@ -25,9 +25,17 @@ def register_trainer(objective: str, trainer_cls: Any, *, override: bool = False
     _CUSTOM[objective] = trainer_cls
 
 
-def get_trainer_class(objective: str) -> Any:
+_SEQ2SEQ: dict[str, tuple[str, str]] = {"sft": ("forgellm.trainers.seq2seq", "Seq2SeqSFTTrainerImpl")}
+
+
+def get_trainer_class(objective: str, task: str = "causal_lm") -> Any:
     if objective in _CUSTOM:
         return _CUSTOM[objective]
+    if task == "seq2seq":
+        if objective not in _SEQ2SEQ:
+            raise ConfigError(f"encoder-decoder models support only objectives {sorted(_SEQ2SEQ)} (got '{objective}')")
+        mod, name = _SEQ2SEQ[objective]
+        return getattr(importlib.import_module(mod), name)
     if objective in _BUILTIN:
         mod, name = _BUILTIN[objective]
         return getattr(importlib.import_module(mod), name)

@@ -36,6 +36,7 @@ __all__ = [
     "load_config",
     "preflight",
     "prepare_data",
+    "reproduce",
     "resume",
     "train",
     "validate_data",
@@ -111,6 +112,15 @@ def _bundle(cfg: ForgeConfig, tokenize: bool) -> Any:
     return load_tokenizer(cfg.tokenizer, cfg.model)
 
 
+def _task(cfg: ForgeConfig) -> str:
+    """causal_lm or seq2seq: only source->target formats can belong to an encoder-decoder model."""
+    if cfg.dataset.format not in {"instruction", "prompt_completion"}:
+        return "causal_lm"
+    from forgellm.models.inspection import detect_task
+
+    return detect_task(cfg.model)
+
+
 def validate_data(cfg: ForgeConfig | str | Path, *, tokenize: bool = True, overrides: list[str] | None = None) -> Any:
     """Run the full data pipeline in a scratch directory and return the :class:`PreparedData` (report only)."""
     from forgellm.data.pipeline import DataPipeline
@@ -124,7 +134,7 @@ def validate_data(cfg: ForgeConfig | str | Path, *, tokenize: bool = True, overr
             from forgellm.log import get_logger
 
             get_logger("sdk").warning("tokenizer unavailable; reporting character statistics only: %s", exc)
-    return DataPipeline(c, bundle=bundle).run(mode="validate")
+    return DataPipeline(c, bundle=bundle, task=_task(c)).run(mode="validate")
 
 
 def prepare_data(cfg: ForgeConfig | str | Path, *, overrides: list[str] | None = None, force: bool = False) -> Any:
@@ -132,7 +142,7 @@ def prepare_data(cfg: ForgeConfig | str | Path, *, overrides: list[str] | None =
     from forgellm.data.pipeline import DataPipeline
 
     c = _cfg(cfg, overrides)
-    return DataPipeline(c, bundle=_bundle(c, True)).run(mode="prepare", force=force)
+    return DataPipeline(c, bundle=_bundle(c, True), task=_task(c)).run(mode="prepare", force=force)
 
 
 # ----------------------------------------------------------------------------- training lifecycle
@@ -189,9 +199,9 @@ def resume(run_id: str, *, checkpoint: str | Path | None = None, runs_dir: str |
 
 def evaluate(run_id: str, *, which: str = "auto", checkpoint: str | Path | None = None,
              eval_data: list[tuple[str, str]] | None = None, compare_with_base: bool | None = None,
-             runs_dir: str | Path | None = None) -> Any:
+             eval_format: str | None = None, runs_dir: str | Path | None = None) -> Any:
     return _engine(runs_dir).evaluate(run_id, which=which, checkpoint=checkpoint, extra_datasets=eval_data,
-                                      compare_with_base=compare_with_base)
+                                      compare_with_base=compare_with_base, extra_format=eval_format)
 
 
 def export(run_id: str, fmt: str = "adapter", *, which: str = "auto", checkpoint: str | Path | None = None,
@@ -211,9 +221,15 @@ def generate(
     )
 
 
-def benchmark(cfg: ForgeConfig | str | Path, *, steps: int = 10, overrides: list[str] | None = None,
+def reproduce(run_id: str, *, new_run_id: str | None = None, tolerance: float = 1e-3,
               runs_dir: str | Path | None = None) -> dict[str, Any]:
-    return _engine(runs_dir).benchmark(_cfg(cfg, overrides), steps=steps)
+    """Re-run a completed run from its recorded configuration and compare inputs and final losses."""
+    return _engine(runs_dir).reproduce(run_id, new_run_id=new_run_id, tolerance=tolerance)
+
+
+def benchmark(cfg: ForgeConfig | str | Path, *, steps: int = 10, overrides: list[str] | None = None,
+              runs_dir: str | Path | None = None, profile: bool = False) -> dict[str, Any]:
+    return _engine(runs_dir).benchmark(_cfg(cfg, overrides), steps=steps, profile=profile)
 
 
 # ----------------------------------------------------------------------------- runs

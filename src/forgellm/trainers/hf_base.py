@@ -15,6 +15,7 @@ from forgellm.callbacks import (
     CheckpointCallback,
     FinalStepCallback,
     NaNGuardCallback,
+    ProfilingCallback,
     StopFlagCallback,
     StructuredProgressCallback,
     ThroughputCallback,
@@ -24,7 +25,7 @@ from forgellm.checks import CheckReport
 from forgellm.errors import CheckpointNotFoundError, ForgeError, TrainingError
 from forgellm.log import get_logger
 from forgellm.models.adaptation import AdaptationResult, apply_adaptation
-from forgellm.models.loader import LoadedModel, load_model
+from forgellm.models.loader import LoadedModel, load_model, model_task
 from forgellm.trainers.base import Trainer, TrainResult
 
 log = get_logger("trainers")
@@ -51,6 +52,7 @@ class HFTrainerBase(Trainer):
         self.train_ds: Any = None
         self.eval_ds: Any = None
         self.throughput: ThroughputCallback | None = None
+        self.profiling: ProfilingCallback | None = None
 
     # ------------------------------------------------------------------ validation
     def validate_config(self) -> CheckReport:
@@ -149,6 +151,8 @@ class HFTrainerBase(Trainer):
         if c.benchmark:
             self.throughput = ThroughputCallback(warmup_steps=1)
             cbs.append(self.throughput)
+            self.profiling = ProfilingCallback(c.monitor, c.run_dir, profile=c.profile)
+            cbs.append(self.profiling)
         # user callbacks run first so a stop request they make is honoured in the same step
         return [*c.extra_callbacks, *cbs]
 
@@ -210,7 +214,7 @@ class HFTrainerBase(Trainer):
 
     def export(self, kind: str, checkpoint: Path | None = None) -> ArtifactRef:
         c = self.ctx
-        am = ArtifactManager(c.run_dir, c.record, c.cfg, c.store)
+        am = ArtifactManager(c.run_dir, c.record, c.cfg, c.store, task=model_task(c.adapter))
         ck = checkpoint
         if ck is None:
             info = c.manager.latest()

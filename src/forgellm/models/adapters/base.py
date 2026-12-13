@@ -36,7 +36,12 @@ class ModelAdapter:
         return {}
 
     def tokenizer_warnings(self, tokenizer: Any) -> list[str]:
-        return []
+        """Warnings about a loaded tokenizer, derived from the family's declared tokenizer requirements."""
+        req = self.capabilities.tokenizer
+        out: list[str] = []
+        if req.needs_fast and not getattr(tokenizer, "is_fast", False):
+            out.append(f"{self.capabilities.display_name}: a fast tokenizer is required (loss masking uses character offsets)")
+        return out
 
     # ------------------------------------------------------------------ LoRA
     def resolve_lora_targets(self, linear_leaf_names: set[str], requested: list[str] | str = "auto") -> list[str]:
@@ -73,9 +78,14 @@ class ModelAdapter:
                 "fail" if not cap.training_methods else "warn",
                 f"{tag} is Tier {cap.tier}: " + (
                     "training is not implemented for this tier in this version" if not cap.training_methods
-                    else "only partially supported"
+                    else "supported for supervised fine-tuning only (see the family notes)"
                 ),
                 "Use a Tier-1 decoder-only causal LM",
+            )
+        if cap.task_types == ["seq2seq"] and cfg.dataset.format not in {"instruction", "prompt_completion"}:
+            rep.add(
+                "model.seq2seq_format", "fail",
+                f"encoder-decoder models train on source->target pairs: use dataset.format instruction or prompt_completion (got '{cfg.dataset.format}')",
             )
         if t.method not in cap.training_methods and cap.training_methods:
             rep.add("model.method", "fail", f"{tag} does not declare support for training.method '{t.method}' (supported: {cap.training_methods})")

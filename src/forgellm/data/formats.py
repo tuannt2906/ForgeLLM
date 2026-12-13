@@ -46,6 +46,7 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "preference": ("prompt", "chosen", "rejected"),
     "kto": ("prompt", "completion", "label"),
     "text": ("text",),
+    "multiple_choice": ("question", "choices", "answer"),
 }
 OPTIONAL_FIELDS: dict[str, tuple[str, ...]] = {"instruction": ("input",)}
 
@@ -114,6 +115,10 @@ class RecordProcessor:
         try:
             if self.fmt == "chat":
                 out["messages"] = self._chat(row["messages"])
+            elif self.fmt == "multiple_choice":
+                out["question"] = self._text(row, "question")
+                out["choices"] = self._choices(row["choices"])
+                out["answer"] = self._answer(row["answer"], out["choices"])
             elif self.fmt == "kto":
                 out["prompt"] = self._text(row, "prompt")
                 out["completion"] = self._text(row, "completion")
@@ -171,6 +176,43 @@ class RecordProcessor:
         if self.rules.require_assistant_reply and not any(m["role"] == "assistant" for m in out):
             raise _Reject(Reason.NO_ASSISTANT, "no assistant message to learn from")
         return out
+
+    def _choices(self, value: Any) -> list[str]:
+        if isinstance(value, str):  # CSV / parquet-as-string
+            try:
+                value = json.loads(value)
+            except ValueError as exc:
+                raise _Reject(Reason.PARSE_ERROR, f"choices is a string but not valid JSON: {exc}") from exc
+        if not isinstance(value, list) or len(value) < 2:
+            raise _Reject(Reason.EMPTY_FIELD, "choices must be a list of at least 2 options")
+        out: list[str] = []
+        for i, c in enumerate(value):
+            if not isinstance(c, str):
+                raise _Reject(Reason.WRONG_TYPE, f"choices[{i}] must be a string")
+            c = self._norm(c)
+            if not c:
+                raise _Reject(Reason.EMPTY_FIELD, f"choices[{i}]")
+            out.append(c)
+        if len(set(out)) != len(out):
+            raise _Reject(Reason.INVALID_LABEL, "choices contain duplicates (the answer would be ambiguous)")
+        return out
+
+    def _answer(self, value: Any, choices: list[str]) -> int:
+        """Index of the correct choice: int index, a letter A.., or the text of a choice."""
+        n = len(choices)
+        if isinstance(value, bool):
+            raise _Reject(Reason.INVALID_LABEL, f"answer={value!r} is not a choice index")
+        if isinstance(value, int | float) and float(value).is_integer() and 0 <= int(value) < n:
+            return int(value)
+        if isinstance(value, str):
+            v = self._norm(value)
+            if len(v) == 1 and v.isalpha() and 0 <= ord(v.upper()) - 65 < n:
+                return ord(v.upper()) - 65
+            if v in choices:
+                return choices.index(v)
+            if v.isdigit() and int(v) < n:
+                return int(v)
+        raise _Reject(Reason.INVALID_LABEL, f"answer={value!r} does not identify one of the {n} choices")
 
     @staticmethod
     def _label(v: Any) -> bool:

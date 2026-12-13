@@ -116,11 +116,17 @@ SEQ2SEQ_CAPABILITIES = ModelCapabilities(
     tier=2,
     model_types=["t5", "mt5", "umt5", "longt5", "bart", "mbart", "pegasus", "marian", "led"],
     task_types=["seq2seq"],
-    training_methods=[],
-    objectives=[],
-    lora_target_modules=["q", "k", "v", "o"],
-    special_loading=["Requires AutoModelForSeq2SeqLM and a seq2seq collator (planned)"],
-    notes=["Loadable/inspectable, but no trainer is implemented for Tier 2 in this version"],
+    training_methods=["full", "lora"],
+    objectives=["sft"],
+    quantization_bits=[],
+    lora_target_modules=["q", "k", "v", "o", "wi", "wi_0", "wi_1", "wo", "q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"],
+    attn_implementations=["eager"],
+    recommended_attention="eager",
+    special_loading=["Loaded with AutoModelForSeq2SeqLM; source = prompt/instruction, target = completion/output"],
+    notes=[
+        "Tier 2: supervised fine-tuning on instruction / prompt_completion data (full or LoRA); chat, preference and QLoRA are not supported",
+        "Capabilities are declared; validated with tiny T5/BART configs, not with real checkpoints",
+    ],
 )
 
 MULTIMODAL_CAPABILITIES = ModelCapabilities(

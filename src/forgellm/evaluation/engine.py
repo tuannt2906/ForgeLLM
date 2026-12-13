@@ -18,6 +18,7 @@ from forgellm.log import get_logger
 from forgellm.tokenization.collator import DataCollatorForCausalLM
 from forgellm.tokenization.encoder import SFTEncoder
 from forgellm.tokenization.loader import TokenizerBundle
+from forgellm.tokenization.seq2seq import Seq2SeqCollator, Seq2SeqEncoder
 from forgellm.utils.imports import package_version, require
 
 log = get_logger("evaluation")
@@ -74,12 +75,15 @@ def _delta(base: float | None, tuned: float | None) -> float | None:
 
 
 class EvaluationEngine:
-    def __init__(self, cfg: ForgeConfig, bundle: TokenizerBundle, device: str) -> None:
+    def __init__(self, cfg: ForgeConfig, bundle: TokenizerBundle, device: str, task: str = "causal_lm") -> None:
         self.cfg = cfg
+        self.task = task
+        self.seq2seq = task == "seq2seq"
         self.bundle = bundle
         self.tok = bundle.tokenizer
         self.device = device
-        self.encoder = SFTEncoder(bundle, cfg.dataset, cfg.tokenizer, cfg.dataset.quality.model_copy(update={"on_fully_masked": "drop"}))
+        rules = cfg.dataset.quality.model_copy(update={"on_fully_masked": "drop"})
+        self.encoder: Any = (Seq2SeqEncoder if self.seq2seq else SFTEncoder)(bundle, cfg.dataset, cfg.tokenizer, rules)
         self.gen: GenerationConfig = cfg.evaluation.generation
 
     # ------------------------------------------------------------------ encoding helpers
@@ -92,6 +96,9 @@ class EvaluationEngine:
 
     def _prompt_and_reference(self, rec: dict[str, Any], fmt: str) -> tuple[str, str] | None:
         tok, d = self.tok, self.cfg.dataset
+        if self.seq2seq:
+            src, tgt = self.encoder.source_text(rec, fmt), self.encoder.target_text(rec, fmt)
+            return None if src is None or tgt is None else (src, tgt)
         if fmt == "chat":
             msgs = rec["messages"]
             idx = max((i for i, m in enumerate(msgs) if m["role"] == "assistant"), default=None)
@@ -131,13 +138,13 @@ class EvaluationEngine:
         if not examples:
             res.notes.append("no example could be encoded for loss evaluation")
             return
-        coll = DataCollatorForCausalLM(self.tok.pad_token_id, padding_side="right")
+        coll: Any = Seq2SeqCollator(self.tok.pad_token_id) if self.seq2seq else DataCollatorForCausalLM(self.tok.pad_token_id, padding_side="right")
         bs = self.cfg.evaluation.batch_size
         total_nll, total_tok = 0.0, 0
         with torch.no_grad():
             for i in range(0, len(examples), bs):
                 batch = {k: v.to(self.device) for k, v in coll(examples[i : i + bs]).items()}
-                nll, cnt = sequence_nll(model, batch)
+                nll, cnt = sequence_nll(model, batch, seq2seq=self.seq2seq)
                 total_nll += float(nll.sum())
                 total_tok += int(cnt.sum())
         res.n_evaluated = len(examples)
@@ -172,7 +179,7 @@ class EvaluationEngine:
         torch = require("torch", extra="train", purpose="generation")
         g = self.gen
         torch.manual_seed(g.seed)
-        full = self.tok(prompt, return_tensors="pt", add_special_tokens=False)
+        full = self.tok(prompt, return_tensors="pt", add_special_tokens=self.seq2seq)  # T5/BART need their own EOS/BOS on the source
         # only what generate() needs: some tokenizers also return token_type_ids, which models reject
         enc = {k: full[k].to(self.device) for k in ("input_ids", "attention_mask")}
         kwargs: dict[str, Any] = {
@@ -188,7 +195,8 @@ class EvaluationEngine:
             kwargs.update({"temperature": g.temperature, "top_p": g.top_p, "top_k": g.top_k})
         with torch.no_grad():
             out = model.generate(**enc, **kwargs)
-        return str(self.tok.decode(out[0, enc["input_ids"].shape[1] :], skip_special_tokens=True))
+        start = 0 if self.seq2seq else enc["input_ids"].shape[1]  # the decoder output does not echo the source
+        return str(self.tok.decode(out[0, start:], skip_special_tokens=True))
 
     def _generation_metrics(self, model: Any, es: EvalSet, res: SetResult, *, max_examples: int) -> None:
         wanted = [m for m in es.metrics if m in TEXT_METRICS]
@@ -211,6 +219,44 @@ class EvaluationEngine:
         if wanted and res.n_generated:
             res.text_metrics = {m: v / res.n_generated for m, v in sums.items()}
 
+    # ------------------------------------------------------------------ multiple choice (MMLU / ARC style)
+    def _multiple_choice(self, model: Any, es: EvalSet, res: SetResult) -> None:
+        """Zero-shot log-likelihood scoring: the predicted answer is the choice the model finds most likely.
+
+        ``accuracy`` ranks choices by total log-likelihood, ``accuracy_norm`` by log-likelihood per character of the
+        choice (removes the bias towards short options). Prompt tokens are masked; no EOS is appended.
+        """
+        torch = require("torch", extra="train", purpose="evaluation")
+        enc = SFTEncoder(self.bundle, self.cfg.dataset, self.cfg.tokenizer.model_copy(update={"add_eos": False}),
+                         self.cfg.dataset.quality.model_copy(update={"on_fully_masked": "keep"}))
+        coll = DataCollatorForCausalLM(self.tok.pad_token_id, padding_side="right")
+        hits = hits_norm = used = 0
+        limit = self.cfg.evaluation.max_eval_samples
+        with torch.no_grad():
+            for rec in es.records[:limit]:
+                prompt = f"{rec['question']}\nAnswer:"
+                examples = []
+                for choice in rec["choices"]:
+                    out = enc.encode_plain(prompt, " " + choice)
+                    if out.rejection is not None or not out.examples:
+                        break
+                    examples.append(out.examples[0])
+                if len(examples) != len(rec["choices"]):
+                    res.skip_reasons["not_encodable"] = res.skip_reasons.get("not_encodable", 0) + 1
+                    continue
+                batch = {k: v.to(self.device) for k, v in coll(examples).items()}
+                nll, _cnt = sequence_nll(model, batch)
+                ll = [-float(x) for x in nll]
+                norm = [v / max(1, len(c)) for v, c in zip(ll, rec["choices"], strict=True)]
+                hits += int(max(range(len(ll)), key=ll.__getitem__) == rec["answer"])
+                hits_norm += int(max(range(len(norm)), key=norm.__getitem__) == rec["answer"])
+                used += 1
+        res.n_skipped = sum(res.skip_reasons.values())
+        res.n_evaluated = used
+        if used:
+            res.text_metrics = {"accuracy": hits / used, "accuracy_norm": hits_norm / used}
+            res.notes.append(f"chance level for this set is about {1 / (sum(len(r['choices']) for r in es.records[:limit]) / max(1, len(es.records[:limit]))):.3f}")
+
     def evaluate_model(self, model: Any, sets: list[EvalSet]) -> dict[str, SetResult]:
         was_training = model.training
         model.eval()
@@ -218,6 +264,11 @@ class EvaluationEngine:
         try:
             for es in sets:
                 res = SetResult(name=es.name, role=es.role, n_records=len(es.records))
+                if es.format == "multiple_choice":
+                    self._multiple_choice(model, es, res)
+                    results[es.name] = res
+                    log.info("evaluated", extra={"set": es.name, "accuracy": res.text_metrics.get("accuracy"), "n": res.n_evaluated})
+                    continue
                 if "loss" in es.metrics or "perplexity" in es.metrics:
                     self._loss(model, es, res)
                 self._generation_metrics(model, es, res, max_examples=self.cfg.evaluation.max_eval_samples or 50)

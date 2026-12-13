@@ -43,12 +43,14 @@ from forgellm.hardware.preflight import PreflightResult, run_preflight
 from forgellm.hardware.profiles import ResolvedHardware, resolve_hardware
 from forgellm.log import attach_run_log, get_logger
 from forgellm.models.adapters.base import ModelAdapter
-from forgellm.models.inspection import build_dims_from_config, load_hf_config
+from forgellm.models.inspection import build_dims_from_config, detect_task, load_hf_config
+from forgellm.models.loader import model_task
 from forgellm.models.registry import ModelRegistry, default_registry
 from forgellm.monitoring.gpu import GPUMonitor
 from forgellm.monitoring.oom import diagnose_oom, is_oom
 from forgellm.storage.factory import locate_prefix
-from forgellm.tokenization.loader import TokenizerBundle, load_tokenizer, validate_special_tokens
+from forgellm.tokenization.adapter import TokenizerAdapter
+from forgellm.tokenization.loader import TokenizerBundle
 from forgellm.trainers import get_trainer_class
 from forgellm.trainers.base import TrainContext, TrainResult
 from forgellm.utils.io import write_json, write_yaml
@@ -84,6 +86,7 @@ class TrainingEngine:
         stop: StopFlag | None = None,
         kind: str = "train",
         extra_callbacks: list[Any] | None = None,
+        profile: bool = False,
     ) -> RunRecord:
         if run_id is not None:
             validate_run_id(run_id)
@@ -115,7 +118,7 @@ class TrainingEngine:
             run_dir = store.attach(rid, wait_s=120)
             record = store.load(str(run_dir))
         return self._execute(cfg, store, record, run_dir, dist, resume_checkpoint=None, stop=stop or StopFlag(),
-                             run_id_provided=run_id is not None, extra_callbacks=extra_callbacks or [])
+                             run_id_provided=run_id is not None, extra_callbacks=extra_callbacks or [], profile=profile)
 
     def resume(self, run_id: str, *, checkpoint: str | Path | None = None, stop: StopFlag | None = None) -> RunRecord:
         store = RunStore(self.runs_dir)
@@ -145,9 +148,63 @@ class TrainingEngine:
         record.failure = None
         store.save(record)
         return self._execute(cfg, store, record, run_dir, dist, resume_checkpoint=ck, stop=stop or StopFlag(),
-                             run_id_provided=True, extra_callbacks=[])
+                             run_id_provided=True, extra_callbacks=[], profile=False)
 
-    def benchmark(self, cfg: ForgeConfig, *, steps: int = 10, run_id: str | None = None) -> dict[str, Any]:
+    def reproduce(self, run_id: str, *, new_run_id: str | None = None, tolerance: float = 1e-3) -> dict[str, Any]:
+        """Re-run a recorded experiment from its stored configuration and compare inputs and results.
+
+        "Reproduced" means: the configuration (ignoring tags), dataset fingerprint, tokenizer fingerprint and library
+        versions are identical AND the final train/eval losses agree within ``tolerance`` (relative). Differences in
+        any input are reported (they explain a mismatch); GPU kernels may need a looser tolerance than CPU.
+        """
+        from forgellm.utils.hashing import sha256_obj
+
+        _store, original, _run_dir, cfg = self._reopen(run_id)
+        if original.status != "completed":
+            raise TrainingError(f"run {original.run_id} is '{original.status}': only completed runs can be reproduced")
+        cfg2 = cfg.model_copy(deep=True)
+        cfg2.experiment.tags = {**cfg.experiment.tags, "reproduces": original.run_id}
+        new = self.train(cfg2, run_id=new_run_id)
+
+        def core_hash(c: ForgeConfig) -> str:
+            d = c.to_dict()
+            d["experiment"]["tags"] = {}
+            return sha256_obj(d)
+
+        inputs = {
+            "config": core_hash(cfg) == core_hash(config_from_dict(new.config)),
+            "dataset_fingerprint": original.dataset_fingerprint == new.dataset_fingerprint,
+            "tokenizer_fingerprint": original.tokenizer_fingerprint == new.tokenizer_fingerprint,
+            "seed": original.seed == new.seed,
+            "software_versions": original.software_versions == new.software_versions,
+            "hardware": (original.resolved_hardware.get("device"), original.resolved_hardware.get("precision"), original.resolved_hardware.get("attention"))
+            == (new.resolved_hardware.get("device"), new.resolved_hardware.get("precision"), new.resolved_hardware.get("attention"))
+            and [g.get("name") for g in original.gpu_info] == [g.get("name") for g in new.gpu_info],
+        }
+        diffs = {
+            k: {"original": original.software_versions.get(k), "new": new.software_versions.get(k)}
+            for k in sorted(set(original.software_versions) | set(new.software_versions))
+            if original.software_versions.get(k) != new.software_versions.get(k)
+        }
+        metrics: dict[str, dict[str, float | bool | None]] = {}
+        for name in ("train_loss", "eval_loss", "best_eval_loss"):
+            a, b = getattr(original, name), getattr(new, name)
+            ok = a is not None and b is not None and abs(a - b) <= tolerance * max(abs(a), 1e-12)
+            metrics[name] = {"original": a, "new": b, "within_tolerance": bool(ok) if (a is not None and b is not None) else None}
+        compared = [m["within_tolerance"] for m in metrics.values() if m["within_tolerance"] is not None]
+        reproduced = bool(compared) and all(compared) and all(inputs.values()) and new.global_step == original.global_step
+        return {
+            "original_run_id": original.run_id,
+            "new_run_id": new.run_id,
+            "reproduced": reproduced,
+            "tolerance": tolerance,
+            "inputs_identical": inputs,
+            "software_differences": diffs,
+            "metrics": metrics,
+            "steps": {"original": original.global_step, "new": new.global_step},
+        }
+
+    def benchmark(self, cfg: ForgeConfig, *, steps: int = 10, run_id: str | None = None, profile: bool = False) -> dict[str, Any]:
         """Short real run measuring throughput and peak memory (no eval/checkpoints/export)."""
         bcfg = cfg.model_copy(deep=True)
         bcfg.training.max_steps = steps
@@ -160,7 +217,7 @@ class TrainingEngine:
         bcfg.tracking.backend = "none"
         bcfg.output.directory = str(Path(cfg.output.directory) / "_benchmarks")
         bcfg.experiment.name = f"bench-{cfg.experiment.name}"
-        rec = self.train(bcfg, run_id=run_id, kind="benchmark")
+        rec = self.train(bcfg, run_id=run_id, kind="benchmark", profile=profile)
         path = Path(rec.run_dir) / "benchmark_report.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"run_id": rec.run_id, "status": rec.status}
 
@@ -230,13 +287,12 @@ class TrainingEngine:
         log.info("preflight passed", extra={"summary": s.preflight.report.summary()})
 
         # ---- tokenizer
-        s.bundle = load_tokenizer(cfg.tokenizer, cfg.model)
-        need_bos = cfg.tokenizer.add_bos == "always"
-        tok_report = validate_special_tokens(s.bundle.tokenizer, need_bos=need_bos, need_eos=True)
-        tok_report.raise_if_failed(PreflightError)
+        tok_adapter = TokenizerAdapter(cfg.tokenizer, cfg.model, s.adapter)
+        s.bundle = tok_adapter.load()
+        tok_adapter.validate(s.bundle).raise_if_failed(PreflightError)
 
         # ---- data
-        pipe = DataPipeline(cfg, bundle=s.bundle)
+        pipe = DataPipeline(cfg, bundle=s.bundle, task=model_task(s.adapter))
         if wait_for_data:  # non-main rank: rank 0 prepares the shared cache
             target = pipe.expected_dir()
             deadline = time.monotonic() + 3600
@@ -256,7 +312,8 @@ class TrainingEngine:
 
     # ================================================================== execution
     def _execute(self, cfg: ForgeConfig, store: RunStore, record: RunRecord, run_dir: Path, dist: DistributedBackend, *,
-                 resume_checkpoint: Path | None, stop: StopFlag, run_id_provided: bool, extra_callbacks: list[Any]) -> RunRecord:
+                 resume_checkpoint: Path | None, stop: StopFlag, run_id_provided: bool, extra_callbacks: list[Any],
+                 profile: bool = False) -> RunRecord:
         handler = attach_run_log(run_dir / "run.log.jsonl") if dist.is_main else None
         t0 = time.monotonic()
         prior_duration = record.duration_s or 0.0
@@ -275,6 +332,7 @@ class TrainingEngine:
 
             seed_info = seed_everything(cfg.experiment.seed, deterministic=cfg.training.deterministic, tf32=session.resolved.tf32)
             record.event("seeded", json.dumps(seed_info))
+            self._bind_device(session.resolved, dist)
 
             manager = CheckpointManager(run_dir / "checkpoints", cfg.output.retention, config_hash=record.config_hash, run_id=record.run_id)
             tracker = build_tracker(cfg, run_dir)
@@ -290,9 +348,9 @@ class TrainingEngine:
                     session.resolved.gpus[0].index if session.resolved.gpus else None,
                     enabled=session.resolved.device == "cuda",
                 ),
-                estimate=estimate, remote=remote, benchmark=record.kind == "benchmark", extra_callbacks=extra_callbacks,
+                estimate=estimate, remote=remote, benchmark=record.kind == "benchmark", profile=profile, extra_callbacks=extra_callbacks,
             )
-            trainer = get_trainer_class(cfg.training.objective)(ctx)
+            trainer = get_trainer_class(cfg.training.objective, model_task(session.adapter))(ctx)
             trep = trainer.validate_config()
             for w in trep.warnings:
                 log.warning("trainer warning", extra={"check": w.id, "detail": w.message})
@@ -316,7 +374,7 @@ class TrainingEngine:
                 return record
 
             if record.kind == "benchmark" and dist.is_main:
-                self._write_benchmark(record, run_dir, cfg, session, estimate, peak, throughput, result)
+                self._write_benchmark(record, run_dir, cfg, session, estimate, peak, throughput, result, getattr(trainer, "profiling", None))
             del trainer  # release model/optimizer memory before evaluation reloads the checkpoint
             self._free_memory()
 
@@ -357,6 +415,20 @@ class TrainingEngine:
                 handler.close()
 
     # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _bind_device(resolved: ResolvedHardware, dist: DistributedBackend) -> None:
+        """Make the GPU chosen by hardware.gpu_ids / num_gpus / gpu_selection the *current* device.
+
+        Without this, HF/accelerate would silently train on cuda:0 whatever was configured. Multi-process launches
+        are left to Accelerate (rank == local device); use CUDA_VISIBLE_DEVICES to pick GPUs there.
+        """
+        if resolved.device != "cuda" or not resolved.gpus or dist.is_distributed:
+            return
+        import torch
+
+        torch.cuda.set_device(resolved.gpus[0].index)
+        log.info("training device selected", extra={"cuda_device": resolved.gpus[0].index, "name": resolved.gpus[0].name})
+
     def _remote(self, cfg: ForgeConfig, run_id: str) -> Any:
         """(backend, prefix) for checkpoint uploads; always namespaced by run id so runs never collide."""
         if cfg.storage.artifact_uri and cfg.storage.upload_checkpoints:
@@ -430,7 +502,8 @@ class TrainingEngine:
         self._finish(record, store, tracker, t0, prior, dist)
 
     def _write_benchmark(self, record: RunRecord, run_dir: Path, cfg: ForgeConfig, s: _Session, estimate: Any,
-                         peak_gb: float | None, throughput: dict[str, float] | None, result: TrainResult) -> None:
+                         peak_gb: float | None, throughput: dict[str, float] | None, result: TrainResult,
+                         profiling: Any = None) -> None:
         tokens_per_step = cfg.training.per_device_train_batch_size * cfg.training.gradient_accumulation_steps * cfg.dataset.max_seq_length
         rep = {
             "run_id": record.run_id,
@@ -446,6 +519,8 @@ class TrainingEngine:
             "grad_accum": cfg.training.gradient_accumulation_steps,
             "max_seq_length": cfg.dataset.max_seq_length,
             "max_tokens_per_step_upper_bound": tokens_per_step,
+            "memory_timeline": profiling.memory_timeline if profiling else [],
+            "profile": ({"trace": profiling.trace_path, "top_ops": profiling.top_ops} if profiling and profiling.profile else None),
             "note": "tokens_per_second counts padded input tokens seen by the trainer; peak memory is torch.cuda.max_memory_allocated (None on CPU).",
         }
         write_json(run_dir / "benchmark_report.json", rep)
@@ -486,7 +561,7 @@ class TrainingEngine:
             log.info("evaluation skipped: no validation/test data configured")
             return None
         model = load_tuned_model(cfg, s.resolved, s.adapter, s.bundle.tokenizer, ck)
-        eng = EvaluationEngine(cfg if compare is None else _with_compare(cfg, compare), s.bundle, device_for(s.resolved))
+        eng = EvaluationEngine(cfg if compare is None else _with_compare(cfg, compare), s.bundle, device_for(s.resolved), task=model_task(s.adapter))
         report = eng.run(
             model, sets,
             base_provider=lambda: load_base_model(cfg, s.resolved, s.adapter, s.bundle.tokenizer),
@@ -514,7 +589,7 @@ class TrainingEngine:
         if ck is None:
             log.warning("export skipped: no checkpoint was saved")
             return
-        am = ArtifactManager(run_dir, record, cfg, store)
+        am = ArtifactManager(run_dir, record, cfg, store, task=model_task(s.adapter))
         for kind in cfg.output.export_on_finish:
             ref = self._export_kind(am, kind, ck, s.bundle.tokenizer)
             self._publish_artifact(cfg, record, ref.path, kind, ref.version)
@@ -548,7 +623,8 @@ class TrainingEngine:
         return store, record, run_dir, config_from_dict(record.config)
 
     def evaluate(self, run_id: str, *, which: str = "auto", checkpoint: str | Path | None = None,
-                 extra_datasets: list[tuple[str, str]] | None = None, compare_with_base: bool | None = None) -> Any:
+                 extra_datasets: list[tuple[str, str]] | None = None, compare_with_base: bool | None = None,
+                 extra_format: str | None = None) -> Any:
         """Evaluate a finished/interrupted run's checkpoint (best, last or explicit)."""
         from forgellm.config.runtime import EvalDatasetConfig
         from forgellm.evaluation.sets import _external_set
@@ -562,7 +638,7 @@ class TrainingEngine:
         extra = []
         train_hashes = s.prepared.hashes("train")
         for name, path in extra_datasets or []:
-            extra.append(_external_set(cfg, EvalDatasetConfig(name=name, path=path), train_hashes, cfg.evaluation.max_eval_samples))
+            extra.append(_external_set(cfg, EvalDatasetConfig(name=name, path=path, format=extra_format), train_hashes, cfg.evaluation.max_eval_samples))
         report = self._evaluate_checkpoint(cfg, store, record, run_dir, s, ck, compare=compare_with_base, extra_sets=extra)
         if report is None:
             raise TrainingError("nothing to evaluate: configure dataset.validation_path/test data, evaluation.datasets or --eval-data")
@@ -576,7 +652,7 @@ class TrainingEngine:
         ck = Path(checkpoint) if checkpoint else self._pick_checkpoint(manager, which)
         if ck is None or not ck.is_dir():
             raise CheckpointNotFoundError(f"run {record.run_id} has no checkpoint to export")
-        am = ArtifactManager(run_dir, record, cfg, store)
+        am = ArtifactManager(run_dir, record, cfg, store, task=detect_task(cfg.model, self.registry))
         ref = self._export_kind(am, kind, ck, None)
         self._publish_artifact(cfg, record, ref.path, kind, ref.version)
         store.save(record)
@@ -650,17 +726,17 @@ class TrainingEngine:
             recommended_attention=s.adapter.capabilities.recommended_attention,
         )
         rep.raise_if_failed(PreflightError)
-        s.bundle = load_tokenizer(cfg.tokenizer, cfg.model)
+        s.bundle = TokenizerAdapter(cfg.tokenizer, cfg.model, s.adapter).load()
         tok = s.bundle.tokenizer
         model = load_tuned_model(cfg, s.resolved, s.adapter, tok, ck)
-        eng = EvaluationEngine(cfg, s.bundle, device_for(s.resolved))
+        eng = EvaluationEngine(cfg, s.bundle, device_for(s.resolved), task=model_task(s.adapter))
         eng.gen = GenerationConfig(
             max_new_tokens=max_new_tokens, do_sample=temperature > 0, temperature=temperature if temperature > 0 else 1.0,
             seed=cfg.evaluation.generation.seed,
         )
 
         def render(prompt: str) -> str:
-            if not s.bundle.has_chat_template:
+            if eng.seq2seq or not s.bundle.has_chat_template:  # encoder-decoder models take the raw source text
                 return prompt
             msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
             return str(tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))
@@ -698,8 +774,8 @@ class TrainingEngine:
             recommended_attention=s.adapter.capabilities.recommended_attention,
         )
         rep.raise_if_failed(PreflightError)
-        s.bundle = load_tokenizer(cfg.tokenizer, cfg.model)
-        s.prepared = DataPipeline(cfg, bundle=s.bundle).run(mode="prepare")
+        s.bundle = TokenizerAdapter(cfg.tokenizer, cfg.model, s.adapter).load()
+        s.prepared = DataPipeline(cfg, bundle=s.bundle, task=model_task(s.adapter)).run(mode="prepare")
         if record.dataset_fingerprint and record.dataset_fingerprint != s.prepared.fingerprint:
             raise DataError("dataset content changed since this run was trained; evaluation would not be comparable")
         return s

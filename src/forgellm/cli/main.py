@@ -333,6 +333,7 @@ def evaluate(
     which: Annotated[str, typer.Option("--which", help="best | last | auto")] = "auto",
     checkpoint: Annotated[Path | None, typer.Option("--checkpoint")] = None,
     eval_data: Annotated[list[str], typer.Option("--eval-data", help="Extra evaluation set: name=path (repeatable)")] = [],  # noqa: B006
+    eval_format: Annotated[str | None, typer.Option("--eval-format", help="Format of the --eval-data sets, e.g. multiple_choice (default: dataset.format)")] = None,
     compare: Annotated[bool | None, typer.Option("--compare/--no-compare", help="Compare against the base model")] = None,
     as_json: JsonOpt = False,
 ) -> None:
@@ -347,7 +348,7 @@ def evaluate(
         pairs.append((n, p))
     _registry_note(render.console(stderr=True))
     with render.stdout_to_stderr(as_json):
-        rep = sdk.evaluate(run_id, which=which, checkpoint=checkpoint, eval_data=pairs, compare_with_base=compare, runs_dir=State.runs_dir)
+        rep = sdk.evaluate(run_id, which=which, checkpoint=checkpoint, eval_data=pairs, compare_with_base=compare, eval_format=eval_format, runs_dir=State.runs_dir)
     data = rep.model_dump(mode="json")
     if as_json:
         render.print_json(data)
@@ -433,6 +434,34 @@ def generate(
         c.print()
 
 
+@app.command("reproduce")
+def reproduce(
+    run_id: RunIdOpt,
+    new_run_id: Annotated[str | None, typer.Option("--new-run-id")] = None,
+    tolerance: Annotated[float, typer.Option("--tolerance", help="Relative tolerance for final losses (GPU kernels may need ~1e-2)")] = 1e-3,
+    as_json: JsonOpt = False,
+) -> None:
+    """Re-run a completed run from its recorded config and report whether the results reproduce."""
+    from forgellm import sdk
+
+    _registry_note(render.console(stderr=True))
+    with render.stdout_to_stderr(as_json):
+        res = sdk.reproduce(run_id, new_run_id=new_run_id, tolerance=tolerance, runs_dir=State.runs_dir)
+    if as_json:
+        render.print_json(res)
+    else:
+        c = render.console()
+        verdict = "[green]REPRODUCED[/green]" if res["reproduced"] else "[red]NOT reproduced[/red]"
+        c.print(f"{verdict}: {res['original_run_id']} -> {res['new_run_id']}  (tolerance {res['tolerance']:g})")
+        c.print("inputs identical: " + ", ".join(f"{k}={'yes' if v else 'NO'}" for k, v in res["inputs_identical"].items()))
+        for k, v in res["software_differences"].items():
+            c.print(f"  library {k}: {v['original']} -> {v['new']}")
+        for k, v in res["metrics"].items():
+            c.print(f"  {k}: {render.fmt_float(v['original'], 6)} vs {render.fmt_float(v['new'], 6)}  within tolerance: {v['within_tolerance']}")
+    if not res["reproduced"]:
+        raise typer.Exit(ExitCode.NOT_REPRODUCED)
+
+
 @app.command("inspect-run")
 def inspect_run(run_id: RunIdOpt, as_json: JsonOpt = False) -> None:
     """Show everything recorded about a run: config, hardware, dataset, metrics, checkpoints, artifacts."""
@@ -491,6 +520,7 @@ def benchmark(
     config: ConfigOpt,
     sets: SetOpt = [],  # noqa: B006
     steps: Annotated[int, typer.Option("--steps", help="Optimizer steps to measure")] = 10,
+    profile: Annotated[bool, typer.Option("--profile", help="Also record a torch.profiler trace and the heaviest operators")] = False,
     as_json: JsonOpt = False,
 ) -> None:
     """Short real run: throughput (tokens/s), step time, peak memory vs. the estimate."""
@@ -498,7 +528,7 @@ def benchmark(
 
     cfg = _load(config, sets)
     with render.stdout_to_stderr(as_json):
-        rep = sdk.benchmark(cfg, steps=steps, runs_dir=State.runs_dir)
+        rep = sdk.benchmark(cfg, steps=steps, runs_dir=State.runs_dir, profile=profile)
     if as_json:
         render.print_json(rep)
         return
@@ -507,6 +537,14 @@ def benchmark(
     tp = rep.get("throughput") or {}
     c.print(f"mean step time: {tp.get('mean_step_time_s')} s   throughput: {tp.get('tokens_per_second')} tokens/s")
     c.print(f"peak GPU memory: {rep.get('peak_gpu_memory_gb')} GB   estimate: {rep.get('estimated_total_gb')} GB   measured/estimate: {rep.get('estimate_vs_measured')}")
+    for m in rep.get("memory_timeline") or []:
+        gpu = f"gpu allocated {m['gpu_mem_allocated_gb']} GB (peak {m['gpu_mem_peak_gb']} GB)  " if "gpu_mem_allocated_gb" in m else ""
+        c.print(f"  memory @ {m['event']:<16} step {m['step']:>3}  {gpu}host RSS {m['ram_used_gb']} GB")
+    prof = rep.get("profile")
+    if prof:
+        c.print(f"profiler trace: {prof['trace']}")
+        for op in prof["top_ops"][:8]:
+            c.print(f"  {op['op'][:44]:<44} calls {op['calls']:>5}  self cpu {op['self_cpu_ms']:>9.2f} ms  self device {op['self_device_ms']:>9.2f} ms")
 
 
 # ============================================================================= entry point

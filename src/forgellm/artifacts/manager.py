@@ -52,7 +52,8 @@ def _has_tokenizer(d: Path) -> bool:
 
 
 class ArtifactManager:
-    def __init__(self, run_dir: str | Path, record: RunRecord, cfg: ForgeConfig, store: RunStore | None = None) -> None:
+    def __init__(self, run_dir: str | Path, record: RunRecord, cfg: ForgeConfig, store: RunStore | None = None, task: str = "causal_lm") -> None:
+        self.task = task  # causal_lm | seq2seq
         self.run_dir = Path(run_dir)
         self.record = record
         self.cfg = cfg
@@ -209,7 +210,8 @@ class ArtifactManager:
         notes: list[str] = []
         if self.cfg.quantization.enabled:
             notes.append("adapter was trained on a quantized base; it is merged into the full-precision base weights (small numeric drift vs. training is expected)")
-        base = transformers.AutoModelForCausalLM.from_pretrained(
+        auto_cls = transformers.AutoModelForSeq2SeqLM if self.task == "seq2seq" else transformers.AutoModelForCausalLM
+        base = auto_cls.from_pretrained(
             self.cfg.model.name_or_path,
             revision=self.cfg.model.revision,
             trust_remote_code=bool(self.cfg.model.trust_remote_code),
@@ -230,13 +232,14 @@ class ArtifactManager:
         if verify:
             vocab = base.get_input_embeddings().weight.shape[0]
             probe = torch.randint(0, min(vocab, 1000), (1, 16))
+            pkw = {"decoder_input_ids": probe} if self.task == "seq2seq" else {}
             with torch.no_grad():
-                ref_logits = pm(input_ids=probe).logits.float()
+                ref_logits = pm(input_ids=probe, **pkw).logits.float()
         merged = pm.merge_and_unload()
         merged.eval()
         if verify and probe is not None:
             with torch.no_grad():
-                new_logits = merged(input_ids=probe).logits.float()
+                new_logits = merged(input_ids=probe, **pkw).logits.float()
             diff = float((ref_logits - new_logits).abs().max())
             tol = 1e-3 if prec == "fp32" else 0.25
             if diff > tol:

@@ -21,6 +21,10 @@ from forgellm.utils.hashing import canonical_json
 log = get_logger("evaluation.sets")
 
 
+def default_metrics(fmt: str) -> list[str]:
+    return ["accuracy", "accuracy_norm"] if fmt == "multiple_choice" else ["loss", "perplexity"]
+
+
 @dataclass
 class EvalSet:
     name: str
@@ -128,6 +132,6 @@ def _external_set(cfg: ForgeConfig, dcfg: EvalDatasetConfig, train_hashes: set[i
         overlap = []
     return EvalSet(
         name=dcfg.name, role="external", format=fmt, records=recs, fingerprint=_fingerprint(recs),
-        source=dcfg.path, metrics=list(dcfg.metrics), overlap_with_train=len(overlap),
+        source=dcfg.path, metrics=list(dcfg.metrics) if dcfg.metrics else default_metrics(fmt), overlap_with_train=len(overlap),
         removed_for_leakage=removed, rejected_rows=rejected,
     )

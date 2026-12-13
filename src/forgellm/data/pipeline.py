@@ -31,6 +31,7 @@ from forgellm.data.formats import (
     leakage_key,
     split_key_text,
 )
+from forgellm.data.keyset import KeySet, make_keyset
 from forgellm.data.quality import (
     DatasetSourceVersion,
     DatasetVersion,
@@ -46,6 +47,7 @@ from forgellm.log import get_logger
 from forgellm.tokenization.encoder import SFTEncoder
 from forgellm.tokenization.loader import TokenizerBundle
 from forgellm.tokenization.packing import pack_examples
+from forgellm.tokenization.seq2seq import Seq2SeqEncoder
 from forgellm.utils.hashing import canonical_json, sha256_obj
 from forgellm.utils.io import robust_replace, write_json
 
@@ -126,8 +128,10 @@ class DataPipeline:
         bundle: TokenizerBundle | None = None,
         storage_cfg: Any = None,
         progress: Callable[[str, int], None] | None = None,
+        task: str = "causal_lm",
     ) -> None:
         self.cfg = cfg
+        self.task = task  # causal_lm (tier 1) | seq2seq (tier 2)
         self.dcfg = cfg.dataset
         self.rules = cfg.dataset.quality
         self.bundle = bundle
@@ -135,9 +139,10 @@ class DataPipeline:
         self.progress = progress
         self.fmt = self.dcfg.format
         self.encode = bundle is not None and self.fmt in ENCODED_FORMATS
-        self.encoder: SFTEncoder | None = (
-            SFTEncoder(bundle, self.dcfg, cfg.tokenizer, self.rules) if self.encode and bundle is not None else None
-        )
+        self.encoder: SFTEncoder | Seq2SeqEncoder | None = None
+        if self.encode and bundle is not None:
+            enc_cls = Seq2SeqEncoder if task == "seq2seq" else SFTEncoder
+            self.encoder = enc_cls(bundle, self.dcfg, cfg.tokenizer, self.rules)
         self.processor = RecordProcessor(self.fmt, self.rules, self.dcfg.column_mapping)
 
     # ------------------------------------------------------------------ sources / cache
@@ -176,6 +181,7 @@ class DataPipeline:
         return sha256_obj(
             {
                 "v": CACHE_FORMAT_VERSION,
+                "task": self.task,
                 "dataset": d,
                 "sources": {r: s.fingerprint for r, s in sources.items()},
                 "tokenizer": tok_part,
@@ -276,6 +282,7 @@ class DataPipeline:
                 + "\n"
             )
 
+        keysets: list[KeySet] = []
         try:
             # eval splits first so their keys exist when train is checked for leakage
             for role in ("test", "validation", "train"):
@@ -284,7 +291,8 @@ class DataPipeline:
                     continue
                 st = states[role]
                 st.rep.source = uri.uri
-                seen: set[int] = set()
+                seen = make_keyset(rules.dedup_backend, work / f"dedup_{role}.sqlite")
+                keysets.append(seen)
                 for item in iter_raw(
                     uri.uri,
                     file_format=d.file_format,
@@ -310,10 +318,9 @@ class DataPipeline:
                     rec = res.record
                     if rules.dedup != "none":
                         dk = dedup_key(rec, rules.dedup)
-                        if dk in seen:
+                        if not seen.add_new(dk):
                             reject(role, item.index, item.source, Rejection(Reason.DUPLICATE, f"duplicate of an earlier {role} record"), rec)
                             continue
-                        seen.add(dk)
                     lk = leakage_key(rec)
                     target = role
                     if role == "train" and (derived["validation"] > 0 or derived["test"] > 0):
@@ -329,6 +336,8 @@ class DataPipeline:
                         eval_keys[target].add(lk)
                     self._accept(states[target], rec, lk, edges, reject, role, item)
         finally:
+            for ks in keysets:
+                ks.close()
             rejected_fh.close()
             for st in states.values():
                 st.close()

@@ -85,17 +85,20 @@ def _first_attr(cfg: Any, names: tuple[str, ...], default: Any = None) -> Any:
     return default
 
 
-def build_dims_from_config(config: Any, adapter: ModelAdapter | None, task: str = "causal_lm", *, trust_remote_code: bool = False) -> tuple[ModelDims, list[str], list[str]]:
+def build_dims_from_config(config: Any, adapter: ModelAdapter | None, task: str | None = None, *, trust_remote_code: bool = False) -> tuple[ModelDims, list[str], list[str]]:
     """Instantiate on the meta device -> exact parameter counts. Returns (dims, lora_targets, notes)."""
     transformers = require("transformers", extra="train", purpose="Model inspection")
     torch = require("torch", extra="train", purpose="Model inspection")
     accelerate = require("accelerate", extra="train", purpose="Model inspection")
     nn = torch.nn
     text = _text_config(config)
+    task = task or (adapter.capabilities.task_types[0] if adapter and adapter.capabilities.task_types else "causal_lm")
     hidden = int(_first_attr(text, ("hidden_size", "n_embd", "d_model"), 0))
-    layers = int(_first_attr(text, ("num_hidden_layers", "n_layer", "num_layers"), 0))
-    heads = int(_first_attr(text, ("num_attention_heads", "n_head", "num_heads"), 1))
-    inter = int(_first_attr(text, ("intermediate_size", "ffn_hidden_size", "n_inner"), 4 * hidden) or 4 * hidden)
+    layers = int(_first_attr(text, ("num_hidden_layers", "n_layer", "num_layers", "encoder_layers"), 0))
+    if task == "seq2seq":  # encoder + decoder stacks both hold activations
+        layers += int(_first_attr(text, ("num_decoder_layers", "decoder_layers"), 0) or layers)
+    heads = int(_first_attr(text, ("num_attention_heads", "n_head", "num_heads", "encoder_attention_heads"), 1))
+    inter = int(_first_attr(text, ("intermediate_size", "ffn_hidden_size", "n_inner", "d_ff", "encoder_ffn_dim"), 4 * hidden) or 4 * hidden)
     vocab = int(_first_attr(text, ("vocab_size",), 0))
     max_pos = _first_attr(text, ("max_position_embeddings", "n_positions", "max_sequence_length"))
     rope = getattr(text, "rope_scaling", None) or getattr(text, "rope_parameters", None)
@@ -150,6 +153,22 @@ def build_dims_from_config(config: Any, adapter: ModelAdapter | None, task: str 
     return dims, targets, notes
 
 
+def detect_task(model_cfg: Any, registry: ModelRegistry | None = None) -> str:
+    """``causal_lm`` (tier 1) or ``seq2seq`` (tier 2) for a configured model; ``causal_lm`` if it cannot be determined."""
+    registry = registry or default_registry()
+    try:
+        config = load_hf_config(
+            model_cfg.name_or_path, revision=model_cfg.revision, trust_remote_code=model_cfg.trust_remote_code,
+            local_files_only=model_cfg.local_files_only, cache_dir=model_cfg.cache_dir,
+        )
+        res = registry.resolve(getattr(config, "model_type", "") or "", list(getattr(config, "architectures", None) or []), forced=model_cfg.adapter)
+    except Exception:
+        return "causal_lm"
+    if res.adapter is not None and res.adapter.capabilities.task_types:
+        return res.adapter.capabilities.task_types[0]
+    return "causal_lm"
+
+
 def inspect_model(
     name_or_path: str,
     *,
@@ -195,7 +214,7 @@ def inspect_model(
     caps = adapter.capabilities
     report.family, report.tier, report.capabilities = caps.family, caps.tier, caps
 
-    if caps.tier == 1:
+    if caps.tier in (1, 2):
         dims, targets, notes = build_dims_from_config(config, adapter, trust_remote_code=trust_remote_code)
         report.dims, report.n_params, report.lora_targets = dims, dims.n_params, targets
         report.structure_notes.extend(notes)
@@ -244,7 +263,7 @@ def inspect_model(
             report.checks.add("tokenizer.load", "warn", f"tokenizer could not be inspected: {exc}")
     if res.level == "generic_unvalidated":
         report.checks.add("model.unvalidated", "warn", res.reason)
-    if caps.tier != 1:
+    if not caps.training_methods:
         report.checks.add("model.tier", "fail", f"{caps.display_name}: Tier {caps.tier} - training is not implemented in this version")
     for n in caps.notes:
         report.checks.add("model.note", "info", n)

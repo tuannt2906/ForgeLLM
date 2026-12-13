@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 
 from forgellm.config.base import StrictModel
 
-DataFormat = Literal["chat", "instruction", "prompt_completion", "preference", "kto", "text"]
+DataFormat = Literal["chat", "instruction", "prompt_completion", "preference", "kto", "text", "multiple_choice"]
 FileFormat = Literal["auto", "json", "jsonl", "csv", "parquet"]
 
 
@@ -19,6 +19,9 @@ class QualityRules(StrictModel):
     min_chars: int = Field(default=1, ge=0, description="Minimum chars of each required text field")
     max_chars: int | None = Field(default=None, ge=1)
     dedup: Literal["none", "exact", "normalized"] = "exact"
+    dedup_backend: Literal["memory", "disk"] = Field(
+        default="memory", description="disk: SQLite-backed duplicate index with constant RAM, for corpora of 100M+ records"
+    )
     max_invalid_fraction: float = Field(default=0.05, ge=0.0, le=1.0)
     min_valid_records: int = Field(default=1, ge=0)
     allowed_roles: list[str] = Field(default_factory=lambda: ["system", "user", "assistant", "tool"])

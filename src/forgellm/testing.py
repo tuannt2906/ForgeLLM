@@ -143,6 +143,34 @@ def make_tiny_model(
     return out
 
 
+def make_tiny_seq2seq_model(path: str | Path, *, family: str = "t5", seed: int = 0) -> Path:
+    """Create a tiny random encoder-decoder (T5 or BART) + tokenizer directory (tier-2 tests)."""
+    import torch
+    from transformers import AutoModelForSeq2SeqLM, BartConfig, T5Config
+
+    out = Path(path)
+    out.mkdir(parents=True, exist_ok=True)
+    tok = build_tiny_tokenizer()
+    common: dict[str, Any] = {"vocab_size": len(tok), "pad_token_id": tok.pad_token_id, "eos_token_id": tok.eos_token_id, "decoder_start_token_id": tok.pad_token_id}
+    if family == "t5":
+        cfg: Any = T5Config(d_model=32, d_kv=8, d_ff=64, num_layers=2, num_decoder_layers=2, num_heads=4, **common)
+    elif family == "bart":
+        cfg = BartConfig(d_model=32, encoder_layers=2, decoder_layers=2, encoder_attention_heads=4, decoder_attention_heads=4, encoder_ffn_dim=64, decoder_ffn_dim=64, max_position_embeddings=256, bos_token_id=tok.eos_token_id, **common)
+    else:
+        raise ValueError(f"unsupported seq2seq family {family!r}")
+    torch.manual_seed(seed)
+    AutoModelForSeq2SeqLM.from_config(cfg).save_pretrained(out, safe_serialization=True)
+    tok.save_pretrained(out)
+    return out
+
+
+def synthetic_instruction_rows(n: int = 40, seed: int = 0) -> list[dict[str, Any]]:
+    import random
+
+    rng = random.Random(seed)
+    return [{"instruction": f"Add the numbers (case {i})", "input": f"{(a := rng.randint(1, 9))} and {(b := rng.randint(1, 9))}", "output": f"The answer is {a + b}."} for i in range(n)]
+
+
 def write_jsonl(path: str | Path, rows: list[dict[str, Any]]) -> Path:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)

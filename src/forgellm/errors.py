@@ -19,6 +19,7 @@ class ExitCode:
     TRAINING = 6
     STORAGE = 7
     NOT_FOUND = 8
+    NOT_REPRODUCED = 9
     INTERRUPTED = 130
 
 

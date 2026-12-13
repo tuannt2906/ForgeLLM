@@ -61,7 +61,7 @@ def build_peft_config(cfg: ForgeConfig, adapter: ModelAdapter, model: Any) -> tu
         lora_dropout=lc.dropout,
         target_modules=targets,
         bias=lc.bias,
-        task_type="CAUSAL_LM",
+        task_type="SEQ_2_SEQ_LM" if "seq2seq" in adapter.capabilities.task_types else "CAUSAL_LM",
         use_rslora=lc.use_rslora,
         use_dora=lc.use_dora,
         modules_to_save=lc.modules_to_save,

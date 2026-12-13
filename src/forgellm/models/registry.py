@@ -72,7 +72,7 @@ class ModelRegistry:
             a = self.get(forced)
             if a is None:
                 raise ModelCompatibilityError(f"unknown model adapter '{forced}' (registered: {[x.family for x in self._adapters]})")
-            level = "declared" if a.capabilities.tier == 1 else "unsupported"
+            level = "declared" if a.capabilities.training_methods else "unsupported"
             return Resolution(a, level, f"adapter '{forced}' forced by configuration")
         a = self.find(model_type, architectures)
         if a is not None:

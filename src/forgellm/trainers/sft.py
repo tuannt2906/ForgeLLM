@@ -55,7 +55,13 @@ class SFTTrainerImpl(HFTrainerBase):
         args = self.build_training_args()
         tok = c.bundle.tokenizer
         assert self.loaded is not None and self.adaptation is not None
-        collator = DataCollatorForCausalLM(tok.pad_token_id, padding_side=tok.padding_side)
+        attn = c.resolved.attention
+        # packed rows get a block-diagonal attention mask (sdpa/eager); FlashAttention-2 uses position_ids instead
+        collator = DataCollatorForCausalLM(
+            tok.pad_token_id, padding_side=tok.padding_side,
+            packed_attention=attn if (c.cfg.dataset.packing and attn in {"sdpa", "eager"}) else "none",
+            mask_dtype=c.resolved.precision,
+        )
         return HFTrainer(
             model=self.adaptation.model,
             args=args,

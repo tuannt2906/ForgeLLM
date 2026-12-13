@@ -95,8 +95,9 @@ class EvalDatasetConfig(StrictModel):
     path: str
     format: DataFormat | None = Field(default=None, description="Defaults to dataset.format")
     max_samples: int | None = Field(default=None, ge=1)
-    metrics: list[Literal["loss", "perplexity", "exact_match", "contains", "token_f1"]] = Field(
-        default=["loss", "perplexity"]
+    metrics: list[Literal["loss", "perplexity", "exact_match", "contains", "token_f1", "rouge_l", "accuracy", "accuracy_norm"]] | None = Field(
+        default=None,
+        description="default: loss+perplexity; for format multiple_choice: accuracy+accuracy_norm (log-likelihood scoring)",
     )
 
 

@@ -44,6 +44,7 @@ class TrainContext:
     estimate: MemoryEstimate | None = None
     remote: tuple[StorageBackend, str] | None = None
     benchmark: bool = False
+    profile: bool = False
     extra_callbacks: list[Any] = field(default_factory=list)
 
     @property
