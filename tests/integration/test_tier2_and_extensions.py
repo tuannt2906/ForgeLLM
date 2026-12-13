@@ -177,3 +177,13 @@ def test_named_adapter_classes_compose_the_pipeline(tiny_model_dir: Path, cfg_fa
     spans = tpl.spans(msgs, full)
     assert spans and all(a < b for a, b in spans)
     assert ModelLoader.__name__ == "ModelLoader" and default_registry() is not None
+
+
+# ------------------------------------------------------------------ bf16 on CPU
+def test_bf16_training_runs_on_cpu(cfg_factory: Any, tmp_path: Path) -> None:
+    import math
+
+    cfg = cfg_factory(hardware={"precision": "bf16"}, output={"directory": str(tmp_path / "bf16")}, evaluation={"enabled": False})
+    rec = TrainingEngine(runs_dir=tmp_path / "reg").train(cfg)
+    assert rec.status == "completed", rec.failure
+    assert rec.resolved_hardware["precision"] == "bf16" and rec.train_loss is not None and math.isfinite(rec.train_loss)
