@@ -1,0 +1,14 @@
+.git
+.venv
+runs
+outputs
+mlruns
+models_local
+.forgellm_cache
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+*.egg-info
+tests
+docs

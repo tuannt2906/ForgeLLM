@@ -64,3 +64,25 @@ jobs:
           python scripts/make_tiny_model.py --out models_local/tiny-llama --data-dir examples/tiny_cpu/data
           finetune train --config examples/tiny_cpu/sft_lora.yaml
           finetune list-runs
+
+  docker:
+    # Builds both images. The CUDA image is only BUILT here (the runner has no GPU): running it on a GPU host
+    # is still a manual step (see docs/RUNBOOK.md).
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build CPU image
+        run: docker build -f Dockerfile.cpu -t forgellm:ci-cpu .
+      - name: doctor in the CPU image
+        run: docker run --rm forgellm:ci-cpu doctor
+      - name: Tiny end-to-end demo in the CPU image (no downloads)
+        run: |
+          docker run --rm --entrypoint sh forgellm:ci-cpu -c "python scripts/make_tiny_model.py --out models_local/tiny-llama --data-dir examples/tiny_cpu/data && finetune train --config examples/tiny_cpu/sft_lora.yaml && finetune list-runs"
+      - name: Free disk space for the CUDA image
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          docker image rm forgellm:ci-cpu || true
+          df -h /
+      - name: Build CUDA image (build only)
+        run: docker build -t forgellm:ci-cuda .

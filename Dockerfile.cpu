@@ -1,0 +1,32 @@
+# ForgeLLM CPU image: demos, data validation/preparation, CI and anything that does not need a GPU.
+# Built and smoke-tested in CI (see .github/workflows/ci.yml, job "docker").
+#
+#   docker build -f Dockerfile.cpu -t forgellm:0.3.0-cpu .
+#   docker run --rm forgellm:0.3.0-cpu doctor
+#   docker run --rm -v $PWD/runs:/workspace/runs forgellm:0.3.0-cpu train --config examples/tiny_cpu/sft_lora.yaml
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/workspace/.cache/hf \
+    FORGELLM_RUNS_DIR=/workspace/runs
+
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY pyproject.toml README.md ./
+COPY constraints ./constraints
+COPY src ./src
+
+RUN pip install --upgrade pip \
+    && pip install "torch==2.8.0" --index-url https://download.pytorch.org/whl/cpu \
+    && pip install -c constraints/tested-cpu-py311-win.txt ".[train,data,tracking,s3]"
+
+COPY configs ./configs
+COPY examples ./examples
+COPY scripts ./scripts
+
+# credentials are NEVER baked into the image: pass them as environment variables at run time
+ENTRYPOINT ["finetune"]
+CMD ["doctor"]
