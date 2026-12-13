@@ -13,7 +13,6 @@ Design rules (see TECHNICAL_DECISIONS TD-03):
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,14 +20,11 @@ from forgellm.config.dataset import DatasetConfig, QualityRules
 from forgellm.config.model import TokenizerConfig
 from forgellm.data.formats import Reason, Rejection
 from forgellm.errors import DataError
+from forgellm.tokenization.chat_template import ChatTemplateAdapter, TemplateMaskingError
 from forgellm.tokenization.loader import TokenizerBundle
 
 IGNORE_INDEX = -100
-_GEN_MARKER = re.compile(r"\{%-?\s*generation\s*-?%\}")
-
-
-class TemplateMaskingError(DataError):
-    """The chat template cannot be used for assistant-only masking (prefix property violated)."""
+__all__ = ["IGNORE_INDEX", "EncodeOutcome", "SFTEncoder", "TemplateMaskingError"]
 
 
 @dataclass
@@ -59,48 +55,37 @@ class SFTEncoder:
         self.tpl_no_input = dataset_cfg.plain_template_no_input
         self.add_eos = tokenizer_cfg.add_eos
         self.add_bos = tokenizer_cfg.add_bos
-        self.assistant_mask = tokenizer_cfg.assistant_mask
+        self.template = ChatTemplateAdapter(self.tok, tokenizer_cfg.assistant_mask)
         self.rules = rules or dataset_cfg.quality
-        self.anchor_fallbacks = 0  # records that needed the content_anchor strategy (reported by the data pipeline)
 
-    # ------------------------------------------------------------------ rendering
-    def _render(self, messages: list[dict[str, str]], generation_prompt: bool) -> str:
-        out = self.tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=generation_prompt)
-        return str(out)
+    # ------------------------------------------------------------------ chat template (delegated)
+    @property
+    def assistant_mask(self) -> str:
+        return self.template.assistant_mask
+
+    @assistant_mask.setter
+    def assistant_mask(self, value: str) -> None:
+        self.template.assistant_mask = value
+
+    @property
+    def anchor_fallbacks(self) -> int:
+        return self.template.anchor_fallbacks
 
     @property
     def uses_generation_markers(self) -> bool:
-        tpl = getattr(self.tok, "chat_template", None) or ""
-        if self.assistant_mask == "generation_markers":
-            return True
-        if self.assistant_mask in {"template_diff", "content_anchor"}:
-            return False
-        return bool(_GEN_MARKER.search(tpl if isinstance(tpl, str) else str(tpl)))
+        return self.template.uses_generation_markers
+
+    def _render(self, messages: list[dict[str, str]], generation_prompt: bool) -> str:
+        return self.template.render(messages, generation_prompt)
 
     def assistant_spans(self, messages: list[dict[str, str]], full: str) -> list[tuple[int, int]]:
-        """Character spans of assistant turns inside ``full``; raises on prefix-property violation."""
-        spans: list[tuple[int, int]] = []
-        for i, m in enumerate(messages):
-            if m["role"] != "assistant":
-                continue
-            try:
-                prefix = self._render(messages[:i], True) if i > 0 else self._render([], True)
-            except Exception:
-                prefix = ""
-            upto = self._render(messages[: i + 1], False)
-            if not upto.startswith(prefix):
-                raise TemplateMaskingError(
-                    f"chat template violates the prefix property at message {i}: the generation prompt is not a "
-                    "prefix of the rendered turn. Assistant-only masking is unsafe for this template; "
-                    "use tokenizer.chat_template: chatml (or a custom template) or loss_masking: all_tokens."
-                )
-            if not full.startswith(upto):
-                raise TemplateMaskingError(
-                    f"chat template re-renders earlier turns differently at message {i} (e.g. strips reasoning); "
-                    "cannot derive stable assistant spans."
-                )
-            spans.append((len(prefix), len(upto)))
-        return spans
+        return self.template.assistant_spans(messages, full)
+
+    def anchor_spans(self, messages: list[dict[str, str]], full: str) -> list[tuple[int, int]]:
+        return self.template.anchor_spans(messages, full)
+
+    def _spans(self, messages: list[dict[str, str]], full: str) -> list[tuple[int, int]]:
+        return self.template.spans(messages, full)
 
     def self_test(self) -> list[str]:
         """Check the template with a synthetic multi-turn conversation. Returns problems (empty = OK)."""
@@ -172,69 +157,6 @@ class SFTEncoder:
         return out
 
     # ------------------------------------------------------------------ chat
-    def anchor_spans(self, messages: list[dict[str, str]], full: str) -> list[tuple[int, int]]:
-        """Assistant spans derived from the template *scaffold*, not from searching for the content.
-
-        The conversation is rendered a second time with unique placeholder contents. The text between the
-        placeholders is the scaffold (role headers, think blocks, end-of-turn tokens...). The real render must equal
-        "scaffold + real contents interleaved" exactly - otherwise the template's output depends on the content
-        (strips, parses, rewrites it) and the spans would be guesses, so we fail loudly. Because the scaffold is known,
-        a short answer such as ``a`` or ``end`` can never be confused with scaffold text like ``<|im_start|>assistant``.
-
-        Robust to templates that render earlier turns differently (Qwen3 drops ``<think>`` blocks of past turns). Role
-        headers are not trained; the end-of-turn special token that begins the scaffold after an assistant message is.
-        """
-        n = len(messages)
-        marks = [f"\u27ea{i}\u2237FORGE\u2237{i}\u27eb" for i in range(n)]
-        ph_full = self._render([{**m, "content": marks[i]} for i, m in enumerate(messages)], False)
-        scaffold: list[str] = []
-        pos = 0
-        for i, mk in enumerate(marks):
-            j = ph_full.find(mk, pos)
-            if j < 0:
-                raise TemplateMaskingError(
-                    f"the chat template drops, duplicates or reorders the content of message {i} ({messages[i]['role']}); "
-                    "assistant masking cannot be derived. Use loss_masking: all_tokens or a different template."
-                )
-            scaffold.append(ph_full[pos:j])
-            pos = j + len(mk)
-        scaffold.append(ph_full[pos:])
-        expected = scaffold[0] + "".join(messages[i]["content"] + scaffold[i + 1] for i in range(n))
-        if expected != full:
-            raise TemplateMaskingError(
-                "the chat template output depends on the message content (it strips, parses or rewrites it), so the "
-                "assistant spans cannot be derived reliably. Use loss_masking: all_tokens, a content-independent "
-                "template, or a template with {% generation %} markers."
-            )
-        specials = sorted({t for t in self.tok.all_special_tokens if t}, key=len, reverse=True)
-        spans: list[tuple[int, int]] = []
-        cursor = len(scaffold[0])
-        for i, m in enumerate(messages):
-            start = cursor
-            end = start + len(m["content"])
-            tail = scaffold[i + 1]
-            if m["role"] == "assistant":
-                stripped = tail.lstrip()
-                for sp in specials:
-                    if stripped.startswith(sp):
-                        end += (len(tail) - len(stripped)) + len(sp)
-                        break
-                spans.append((start, end))
-            cursor = start + len(m["content"]) + len(tail)
-        return spans
-
-    def _spans(self, messages: list[dict[str, str]], full: str) -> list[tuple[int, int]]:
-        mode = self.assistant_mask
-        if mode == "content_anchor":
-            return self.anchor_spans(messages, full)
-        try:
-            return self.assistant_spans(messages, full)
-        except TemplateMaskingError:
-            if mode == "template_diff":
-                raise  # explicitly strict
-            self.anchor_fallbacks += 1  # auto: fall back and say so in the data report
-            return self.anchor_spans(messages, full)
-
     def encode_messages(self, messages: list[dict[str, str]]) -> EncodeOutcome:
         try:
             if self.uses_generation_markers:

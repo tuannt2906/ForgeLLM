@@ -3,27 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from forgellm.checks import CheckReport
 from forgellm.config.model import ModelConfig, TokenizerConfig
-from forgellm.errors import DataError, ModelCompatibilityError
+from forgellm.errors import ModelCompatibilityError
 from forgellm.log import get_logger
+from forgellm.tokenization.chat_template import ChatTemplateAdapter
 from forgellm.utils.hashing import sha256_obj
 from forgellm.utils.imports import require
 
 log = get_logger("tokenization")
-
-BUILTIN_TEMPLATES: dict[str, str] = {
-    "chatml": (
-        "{% for message in messages %}"
-        "{{ '<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>' + '\\n' }}"
-        "{% endfor %}"
-        "{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}"
-    ),
-}
-BUILTIN_TEMPLATE_TOKENS: dict[str, list[str]] = {"chatml": ["<|im_start|>", "<|im_end|>"]}
 
 
 @dataclass
@@ -116,33 +106,9 @@ def load_tokenizer(tcfg: TokenizerConfig, mcfg: ModelConfig) -> TokenizerBundle:
     added: list[str] = []
 
     # ---- chat template
-    source = "tokenizer" if getattr(tok, "chat_template", None) else "none"
-    if tcfg.chat_template_file:
-        p = Path(tcfg.chat_template_file)
-        if not p.is_file():
-            raise DataError(f"tokenizer.chat_template_file not found: {p}")
-        tok.chat_template = p.read_text(encoding="utf-8")
-        source = "file"
-    elif tcfg.chat_template:
-        if tcfg.chat_template in BUILTIN_TEMPLATES:
-            tok.chat_template = BUILTIN_TEMPLATES[tcfg.chat_template]
-            source = f"builtin:{tcfg.chat_template}"
-            missing = [t for t in BUILTIN_TEMPLATE_TOKENS[tcfg.chat_template] if t not in tok.get_vocab()]
-            if missing:
-                tok.add_special_tokens({"additional_special_tokens": missing}, replace_additional_special_tokens=False)
-                added.extend(missing)
-                warnings.append(
-                    f"builtin template '{tcfg.chat_template}' added new special tokens {missing}; "
-                    "their embeddings are untrained (the model embedding matrix will be resized)"
-                )
-        elif "{%" in tcfg.chat_template or "{{" in tcfg.chat_template:
-            tok.chat_template = tcfg.chat_template
-            source = "inline"
-        else:
-            raise DataError(
-                f"tokenizer.chat_template '{tcfg.chat_template}' is neither a builtin alias "
-                f"({sorted(BUILTIN_TEMPLATES)}) nor a Jinja template"
-            )
+    source, tpl_added, tpl_warnings = ChatTemplateAdapter.apply_config(tok, tcfg)
+    added.extend(tpl_added)
+    warnings.extend(tpl_warnings)
 
     # ---- padding
     tok.padding_side = tcfg.padding_side
