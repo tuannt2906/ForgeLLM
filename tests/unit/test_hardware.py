@@ -283,3 +283,21 @@ def test_gpu_selection_by_index_free_memory_count_and_explicit_ids() -> None:
     with pytest.raises(Exception, match="duplicates"):
         HardwareConfig(gpu_ids=[0, 0])
     assert ConfigError  # config-level error mapping is covered in test_config
+
+
+def test_bind_device_logs_without_colliding_with_logrecord_fields(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Regression: an `extra={"name": ...}` raised KeyError on the first real CUDA run (only when INFO logging was enabled)."""
+    import logging
+    from types import SimpleNamespace
+
+    import torch
+
+    from forgellm.core.engine import TrainingEngine
+
+    chosen: list[int] = []
+    monkeypatch.setattr(torch.cuda, "set_device", chosen.append)
+    resolved = SimpleNamespace(device="cuda", gpus=[SimpleNamespace(index=3, name="Fake GPU")])
+    dist = SimpleNamespace(is_distributed=False)
+    with caplog.at_level(logging.INFO, logger="forgellm"):
+        TrainingEngine._bind_device(resolved, dist)  # type: ignore[arg-type]
+    assert chosen == [3]

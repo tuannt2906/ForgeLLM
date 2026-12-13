@@ -427,7 +427,7 @@ class TrainingEngine:
         import torch
 
         torch.cuda.set_device(resolved.gpus[0].index)
-        log.info("training device selected", extra={"cuda_device": resolved.gpus[0].index, "name": resolved.gpus[0].name})
+        log.info("training device selected", extra={"cuda_device": resolved.gpus[0].index, "gpu_name": resolved.gpus[0].name})
 
     def _remote(self, cfg: ForgeConfig, run_id: str) -> Any:
         """(backend, prefix) for checkpoint uploads; always namespaced by run id so runs never collide."""
