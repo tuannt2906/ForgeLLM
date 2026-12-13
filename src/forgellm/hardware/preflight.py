@@ -93,14 +93,15 @@ def run_preflight(
     # ---- libraries
     check_versions(report, required_libraries(cfg))
 
-    if d.packing and resolved.attention != "flash_attention_2":
-        report.add(
-            "packing_attention",
-            "warn",
-            "dataset.packing without FlashAttention-2: packed examples can attend to each other "
-            "(position_ids are reset per example but the attention mask is not block-diagonal)",
-            "Use hardware.attention: flash_attention_2 or disable packing",
-        )
+    if d.packing:
+        if resolved.attention == "flash_attention_2":
+            report.add("packing_attention", "info", "packing with FlashAttention-2: examples are separated through position_ids")
+        else:
+            report.add(
+                "packing_attention", "info",
+                f"packing with '{resolved.attention}' attention: a block-diagonal attention mask keeps packed examples from "
+                "attending to each other (costs an S x S mask per row; FlashAttention-2 avoids it)",
+            )
 
     # ---- quantization runtime
     if q.enabled:
