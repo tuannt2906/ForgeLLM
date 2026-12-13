@@ -249,3 +249,37 @@ def test_doctor_distinguishes_tested_from_allowed_untested() -> None:
     else:
         assert "NOT the version tested" in tr.message
     assert "never executed" in " ".join(c.message for c in rep.checks) or rep.get("lib.bitsandbytes") is None
+
+
+def test_gpu_selection_by_index_free_memory_count_and_explicit_ids() -> None:
+    gpus = [
+        GPUInfo(index=0, name="NVIDIA A100-SXM4-80GB", total_memory_mb=81920, free_memory_mb=20000, compute_capability=(8, 0)),
+        GPUInfo(index=1, name="NVIDIA A100-SXM4-80GB", total_memory_mb=81920, free_memory_mb=81000, compute_capability=(8, 0)),
+        GPUInfo(index=2, name="NVIDIA A100-SXM4-80GB", total_memory_mb=81920, free_memory_mb=60000, compute_capability=(8, 0)),
+    ]
+    system = fake_system(gpus)
+
+    def pick(**kw: Any) -> list[int]:
+        rep = CheckReport()
+        r = resolve_hardware(HardwareConfig(profile="a100_80gb", **kw), system, rep)
+        assert rep.get("device").status == "pass", rep.format_failures()  # type: ignore[union-attr]
+        return r.gpu_indices
+
+    assert pick() == [0, 1, 2]
+    assert pick(num_gpus=2) == [0, 1]
+    assert pick(gpu_selection="most_free") == [1, 2, 0]
+    assert pick(gpu_selection="most_free", num_gpus=1) == [1]
+    assert pick(gpu_ids=[2, 0]) == [2, 0]  # explicit ids win and keep their order
+    rep = CheckReport()
+    resolve_hardware(HardwareConfig(profile="a100_80gb", num_gpus=4), system, rep)
+    assert "num_gpus=4" in rep.get("device").message  # type: ignore[union-attr]
+    busy = CheckReport()
+    resolve_hardware(HardwareConfig(profile="a100_80gb", gpu_ids=[0]), system, busy)
+    assert busy.get("gpu_busy.0").status == "warn" and "another process" in busy.get("gpu_busy.0").message  # type: ignore[union-attr]
+    from forgellm.errors import ConfigError
+
+    with pytest.raises(Exception, match="disagrees"):
+        HardwareConfig(gpu_ids=[0, 1], num_gpus=3)
+    with pytest.raises(Exception, match="duplicates"):
+        HardwareConfig(gpu_ids=[0, 0])
+    assert ConfigError  # config-level error mapping is covered in test_config

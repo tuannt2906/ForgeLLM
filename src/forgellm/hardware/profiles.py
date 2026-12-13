@@ -190,11 +190,27 @@ def resolve_hardware(
             )
         else:
             by_idx = {g.index: g for g in system.gpus}
-            ids = cfg.gpu_ids if cfg.gpu_ids is not None else sorted(by_idx)
+            if cfg.gpu_ids is not None:
+                ids = list(cfg.gpu_ids)
+            else:
+                ids = sorted(by_idx)
+                if cfg.gpu_selection == "most_free":
+                    ids = sorted(by_idx, key=lambda i: (-(by_idx[i].free_memory_mb or 0), i))
+                if cfg.num_gpus is not None:
+                    if cfg.num_gpus > len(ids):
+                        report.add("device", "fail", f"hardware.num_gpus={cfg.num_gpus} but only {len(ids)} GPU(s) detected")
+                    ids = ids[: cfg.num_gpus]
             missing = [i for i in ids if i not in by_idx]
             if missing:
                 report.add("device", "fail", f"hardware.gpu_ids {missing} not present (detected {sorted(by_idx)})")
             gpus = [by_idx[i] for i in ids if i in by_idx]
+            for g in gpus:  # other processes already hold memory on this GPU: say so (the budget uses *free* memory)
+                if g.free_memory_mb is not None and g.free_memory_mb < 0.9 * g.total_memory_mb:
+                    report.add(
+                        f"gpu_busy.{g.index}", "warn",
+                        f"GPU {g.index} ({g.name}) has only {g.free_memory_mb / 1024:.1f} of {g.total_gb:.1f} GB free: another process is using it",
+                        "Pick other GPUs (hardware.gpu_selection: most_free / gpu_ids) or stop the other process",
+                    )
             report.add("device", "pass", f"using {len(gpus)} GPU(s): " + ", ".join(f"{g.index}:{g.name}" for g in gpus))
     else:
         report.add("device", "info" if profile.device == "cpu" else "warn", "running on CPU")
