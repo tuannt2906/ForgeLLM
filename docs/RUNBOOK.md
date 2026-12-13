@@ -86,13 +86,23 @@ finetune train -c finetune.yaml                    # prints the Run ID; logs go 
 - **Watch:** `finetune inspect-run --run-id <RUN_ID>`, `finetune list-runs`; metrics are in `<output.directory>/<RUN_ID>/metrics.jsonl`;
   `tracking.backend: mlflow` mirrors them to MLflow (`docker compose -f docker/compose.yaml up -d` starts a local server + MinIO).
 - **Failures:** `failure.json` (and `oom_report.json` for CUDA OOM with ranked fixes). See `docs/troubleshooting/README.md`.
-- **Throughput/memory first:** `finetune benchmark -c finetune.yaml --steps 20`.
+- **Throughput/memory first:** `finetune benchmark -c finetune.yaml --steps 20` (`--profile` adds a profiler trace and the heaviest operators; the report always has a memory timeline).
+- **Did it reproduce?** `finetune reproduce --run-id <RUN_ID>` re-runs the recorded config and compares inputs and final losses (GPU kernels may need `--tolerance 1e-2`).
+- **Which GPUs:** `hardware.gpu_ids: [1]`, or `hardware.num_gpus: 2` with `hardware.gpu_selection: most_free`; GPUs busy with other processes are reported by preflight.
+- **Huge corpora:** `dataset.quality.dedup_backend: disk` keeps the duplicate index in SQLite (constant RAM).
+- **Encoder-decoder models (T5/BART):** `dataset.format: instruction` or `prompt_completion`, `training.method: full|lora`, `hardware.attention: eager` (T5). No chat/preference/QLoRA/packing.
 
 ## 6. Evaluate
 
 ```bash
 finetune evaluate --run-id <RUN_ID>                              # loss, perplexity, generations, base-vs-tuned (JSON report in the run dir)
 finetune evaluate --run-id <RUN_ID> --eval-data mybench=data/bench.jsonl   # extra benchmark set (leakage-checked)
+```
+
+Multiple-choice benchmarks (MMLU/ARC style): rows `{question, choices, answer}` (answer = index, letter, or the choice text):
+
+```bash
+finetune evaluate --run-id <RUN_ID> --eval-data mmlu=data/mmlu.jsonl --eval-format multiple_choice   # accuracy, accuracy_norm
 ```
 
 A lower loss than the base model on held-out data is evidence of fit to *that* distribution, not proof of a better model: look at the

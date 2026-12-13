@@ -3,7 +3,7 @@
 Status legend - **E**: *executed* here (test or real run) - **I**: implemented, **not executed** in this environment (needs the
 A100/Linux/real servers) - **P**: planned, not implemented.
 
-Evidence environments: A = Windows/Python 3.11/CPU torch (204 tests passed, 6 skipped); B = same machine + RTX 2060 6 GB with
+Evidence environments: A = Windows/Python 3.11/CPU torch (227 tests passed, 6 skipped); B = same machine + RTX 2060 6 GB with
 CUDA torch 2.8.0+cu126 and bitsandbytes 0.49.2 (see `DEPENDENCY_MATRIX.md`). **The A100 target has not been available.**
 
 The original rule "wait for architecture approval" was superseded by the owner's instruction to build the whole system and to improve the
@@ -78,14 +78,14 @@ process-group initialisation on both ranks and then failed in `gloo` device reso
 Real multi-GPU (NCCL) training is **not verified**. DeepSpeed ZeRO / FSDP: **P** (rejected with a message).
 
 ## Phase 8 - Production hardening  partially executed
-Docs **E**; example configs **E** (all experiment configs validate); lint (ruff) + types (mypy, 92 files) clean **E**; Dockerfile **I (not built)**; failure recovery **E**;
+Docs **E**; example configs **E** (all experiment configs validate); lint (ruff) + types (mypy, 92 files) clean **E**; Dockerfiles (CUDA + CPU) built in CI **E**, CUDA image never run on a GPU **I**; failure recovery **E**;
 performance/memory profiling = `finetune benchmark` **E** (1 measurement).
 
 ## Known risks and limitations
 1. **A100 / bf16 / FlashAttention / Ampere / multi-GPU never exercised.** Run `finetune doctor`, `pytest -m gpu tests/hardware`, `finetune train --dry-run`, `finetune benchmark` first.
 2. Memory estimator: low confidence by design; one measured data point.
 3. Chat-template masking: `template_diff` (strict) -> `content_anchor` fallback -> loud failure. With `content_anchor` role headers are not trained and end-of-turn tokens are; Qwen3's empty `<think>` block of the last turn is part of the (untrained) header in multi-turn data but trained in single-turn data.
-4. Packing without FlashAttention-2 allows cross-example attention (warned).
-5. Dedup/leakage keep 64-bit hashes in RAM (~tens of bytes per record): very large corpora (>100M records) need a disk-backed index.
-6. Tier 2 (encoder-decoder) and Tier 3 (multimodal) have no trainer.
-7. `hf://` datasets, MinIO/AWS/HDFS servers, Docker image, SQLite MLflow default: implemented, not executed.
+4. Packing without FlashAttention-2 uses a block-diagonal mask (equivalence tested on CPU; costs an S x S mask per row; not benchmarked at length).
+5. Dedup/leakage hashes are in RAM by default; `dedup_backend: disk` moves the duplicate index to SQLite (the leakage keys of eval splits remain in memory - they are small).
+6. Tier 2 (encoder-decoder) trains with SFT (full/LoRA) validated on tiny random T5/BART only; Tier 3 (multimodal) has no trainer (reported as unsupported). DeepSpeed/FSDP are rejected explicitly.
+7. Real AWS/MinIO and HDFS services, the CUDA image on a GPU host and the SQLite MLflow default: implemented, not executed. `hf://` (real Hub) and S3 over HTTP (moto server) were executed in 0.3.0.

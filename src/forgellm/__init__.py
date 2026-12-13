@@ -6,7 +6,7 @@ at module import time (guarded by test_importing_package_and_cli_does_not_import
 
 from __future__ import annotations
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 # Config schema version, bumped only on breaking schema changes.
 CONFIG_SCHEMA_VERSION = 1

@@ -1,4 +1,4 @@
-# Verification report (v0.2.0, 2026-11-29)
+# Verification report (v0.3.0, 2026-12-13)
 
 What was actually run, with the numbers, and what was *not*. Companion to `docs/architecture/IMPLEMENTATION_ROADMAP.md`
 (per-criterion status) and `DEPENDENCY_MATRIX.md` (versions). Nothing below is extrapolated: items not listed under
@@ -10,12 +10,12 @@ What was actually run, with the numbers, and what was *not*. Companion to `docs/
 |---|---|
 | Machine | Windows 11 Pro, Intel i5-12600K (10c/16t), 16 GB RAM, NVIDIA GeForce RTX 2060 6 GB (Turing, cc 7.5, no native bf16), driver 610.88 |
 | Environment A (CPU) | Python 3.11.9, torch 2.8.0 (CPU), transformers 4.57.6, TRL 0.24.0, PEFT 0.17.1, Accelerate 1.10.1, datasets 4.8.5, MLflow-skinny 3.18.0 |
-| Environment B (GPU) | same libraries with torch 2.8.0+cu126 and bitsandbytes 0.49.2 (created for the GPU runs, deleted afterwards) |
-| **Not available** | NVIDIA A100, Linux, Ampere/Hopper GPUs, multi-GPU, FlashAttention, S3/MinIO/HDFS servers, Docker build |
+| Environment B (GPU) | same libraries with torch 2.8.0+cu126 and bitsandbytes 0.49.2 (created for the GPU runs, deleted afterwards; recreated and deleted again for 0.3.0) |
+| **Not available** | NVIDIA A100, Ampere/Hopper GPUs, multi-GPU, FlashAttention, a real AWS/MinIO/HDFS service, a running Docker daemon (images are built in CI) |
 
 ## 2. Automated test-suite (Environment A, final run)
 
-**204 passed, 6 skipped, 0 failed** (210 collected, ~127 s). ruff: clean. mypy: clean (93 source files, ~10.4k lines; tests ~2.9k lines).
+**227 passed, 6 skipped, 0 failed** (233 collected, ~230 s). ruff: clean. mypy: clean (100 source files). (0.2.0: 204 passed. One earlier run of this 0.3.0 suite showed 2 failures that passed when re-run alone and in the next full run; their output was not captured, so the cause is unknown - suspected Windows file-system flakiness, see bug 15.)
 The 6 skips are by design: 5 `gpu`-marked tests (need CUDA torch; they passed in Environment B) and the 2-process distributed test
 (`gloo` unusable on this Windows machine).
 
@@ -39,6 +39,10 @@ ended with exactly the same losses as on Windows (train 5.8311 / eval 5.7403), i
 | `integration/test_requirement_gaps.py` | 10 | simulated CUDA OOM, best checkpoint, early stopping + load-best, retention in a real run, streaming, merged export on finish, dtype honoured, data gates |
 | `integration/test_formats_and_options_e2e.py` | 9 | instruction/prompt_completion (plain + chat), CSV + `column_mapping`, Parquet, gradient checkpointing, warmup steps, epoch strategies, CRLF/BOM |
 | `integration/test_bug_fixes.py` | 12 | regression tests for the bugs in section 5 |
+| `unit/test_benchmarks.py` | 3 | ROUGE-L values, multiple-choice record validation, log-likelihood scoring (accuracy / accuracy_norm) against an independent reference implementation (added in 0.3.0) |
+| `unit/test_packing_attention.py` | 3 | block-diagonal mask semantics; packed logits == unpacked logits with the mask (sdpa and eager) and != without it (added in 0.3.0) |
+| `integration/test_tier2_and_extensions.py` | 12 | reproduce (match + refusal), benchmark memory timeline + profiler, disk vs memory dedup equivalence and 64-bit key range, multiple-choice through the SDK, **T5 and BART**: LoRA train -> eval -> generate -> merged export, rejected combinations, seq2seq encoder/collator, named adapter classes, bf16 on CPU (added in 0.3.0) |
+| `integration/test_s3_server.py` | 3 | S3 backend against a real HTTP endpoint (standalone `moto` server, real boto3): contract suite, 12 MiB multipart, 1105-key listing, training run uploading checkpoints + artifacts (added in 0.3.0) |
 | `unit/test_scaffold.py` | 12 | `finetune init`: method/batch recommendation under different memory budgets, qlora requirements, revision pinning, generated config validity, CLI + dry-run (added in 0.2.0) |
 | `integration/test_generate.py` | 5 | `finetune generate` from a run and from adapter/merged artifacts, determinism, base comparison, argument errors, CLI (added in 0.2.0) |
 | `integration/test_distributed_cpu.py` | 1 (skipped on Windows, **passes on Linux CI**) | 2-process CPU DDP (gloo): shared run id, run record written once by rank 0 |
@@ -78,6 +82,17 @@ Mean step time 0.956 s, 384.2 tokens/s, **peak GPU memory 1.53 GB** (`torch.cuda
 The estimator is conservative here (it adds a fixed 1.2 GB CUDA-context margin and fragmentation that `max_memory_allocated` does not count) and has
 been compared with exactly this one measurement.
 
+### 3.3b 0.3.0 checks on the real GPU (RTX 2060, torch 2.8.0+cu126, bitsandbytes 0.49.2)
+- `pytest -m gpu tests/hardware`: **5 passed**.
+- **Real CUDA OOM** (a callback allocates 40 GB on the 6 GB card): raised as `OutOfMemoryDiagnostic` chained to the CUDA error, `oom_report.json` written.
+- **Packing on GPU** (block-diagonal mask, sdpa, fp16): completed, finite loss. **8-bit** weights (bitsandbytes LLM.int8) + LoRA: 3 steps completed.
+- `hardware.gpu_ids: [0]` run completed; `hardware.num_gpus: 4` fails preflight with "only 1 GPU(s) detected".
+- `finetune benchmark --profile` on GPU: memory timeline + profiler trace + top ops recorded (tiny model; ~10.9k tokens/s, 0.018 GB peak - a plumbing check, not a performance claim).
+- **`finetune init --model Qwen/Qwen3-0.6B`** against the real Hub: config written, revision pinned to a commit hash, warns that the estimate exceeds the 4.6 GB free budget (the card is shared with the desktop: preflight reports "another process is using it").
+- A real **Qwen3-0.6B** QLoRA run from that generated config (10 steps, synthetic chat data): completed, train loss 0.628, eval loss 0.0024; `finetune generate --compare-base`: tuned model answers `The answer is 7.`, the base model starts a `<think>` block.
+- **`finetune reproduce`** of that run on the GPU: all inputs identical (config, dataset/tokenizer fingerprints, seed, library versions, hardware) and train/eval loss identical to 6 digits -> `REPRODUCED`.
+- `hf://tatsu-lab/alpaca:train` (real Hub, `max_samples: 200`, `validation_split: 0.1`): 169 train / 31 validation rows, unpinned-revision warning shown.
+
 ### 3.4 CPU lifecycle demo (`examples/tiny_cpu`, tiny random llama)
 20 steps in ≈ 5.5 s; eval loss 5.74 vs base 5.98 on validation (delta −0.237); merged export verified against the adapter model (max |Δlogit| = 8.9e-8).
 
@@ -89,11 +104,12 @@ been compared with exactly this one measurement.
 | Linux, CUDA 12.x on Ampere, bitsandbytes on cc 8.0 | Windows-only machine | same as above |
 | Multi-GPU (NCCL) | no multi-GPU hardware. The 2-process *CPU* DDP test passes on Linux CI; it fails on this Windows host only because gloo cannot resolve a device here | `accelerate launch --num_processes N …` on the GPU server |
 | DeepSpeed, FSDP | planned, rejected with an explicit message | — |
-| Real S3 / MinIO / HDFS servers | no servers | `docker compose -f docker/compose.yaml up -d`, then a run with `storage.artifact_uri` |
-| `hf://` datasets against the real Hub; SQLite MLflow store | only stand-ins / selection logic tested | one dry run each |
-| Docker image | not built | `docker build -t forgellm .` and `docker run --gpus all forgellm doctor` |
-| Real models other than Qwen3 | only Qwen3 ids were resolved (config/tokenizer of 8B, weights of 0.6B) | `finetune inspect-model --model <id>` and a short smoke run per family |
-| Real (not simulated) CUDA OOM | not provoked | the OOM path is covered with a simulated `torch.OutOfMemoryError` |
+| Real AWS S3 / MinIO | MinIO's community binaries are no longer distributed (HTTP 410); a downloaded SeaweedFS binary was not run. The S3 code was exercised over HTTP against a standalone `moto` server instead | `docker compose -f docker/compose.yaml up -d`, then a run with `storage.artifact_uri` |
+| HDFS | no namenode (pyarrow local-filesystem stand-in only) | one publish/fetch against a real cluster |
+| SQLite MLflow store | selection logic tested only | one run with `tracking.backend: mlflow` |
+| Docker images | no Docker daemon on the dev machine; both images are built in CI (job `docker`), the CPU image runs `doctor` + the tiny demo there. The CUDA image was never run on a GPU host | `docker run --gpus all forgellm:0.3.0 doctor` |
+| Real models other than Qwen3 | only Qwen3 ids were resolved/trained; **T5/BART were validated only as tiny random models** | `finetune inspect-model --model <id>` and a short smoke run per family |
+| Packing/profiler/mask performance at real sequence lengths | only correctness (CPU equivalence, tiny GPU runs) was checked | `finetune benchmark --profile` on the target |
 
 ## 5. Bugs found and fixed (with regression tests)
 
@@ -122,6 +138,8 @@ Found by running real flows rather than by reading code. "Test" = the test that 
 | 19 | Tokenizer remote-code failure gave no hint that `tokenizer.trust_remote_code` is separate; `inspect-model` ignored `--trust-remote-code` for the tokenizer probe | review | hint + parameter passed | `test_tokenizer_remote_code_hint`, `test_inspect_model_passes_trust_remote_code…` |
 | 20 | `evaluate` printed a guessed report path | review | real path from the run record | `test_evaluate_cli_prints_the_real_report_path` |
 | 21 | Missing local dataset file exited 7 (storage) instead of 4 (data) | CLI error probe | `DataError` | `test_missing_local_dataset_is_a_data_error_not_a_storage_error` |
+| 22 | (0.3.0) The new device-binding log call used `extra={"name": ...}`, which collides with a `LogRecord` field: every real CUDA run failed with `KeyError` (invisible on CPU and with INFO logging off) | first real GPU run of the new code | field renamed `gpu_name` | `test_bind_device_logs_without_colliding_with_logrecord_fields` |
+| 23 | (0.3.0) `gpu_ids` selected GPUs for the preflight only; training always used `cuda:0` | review while adding GPU selection | `torch.cuda.set_device` for single-process CUDA runs | same test + GPU run with `gpu_ids` |
 
-Limitations that are **not** bugs but remain: single memory-estimator measurement; packing without FlashAttention-2 allows cross-example attention (preflight warns);
-dedup/leakage hashes live in RAM (very large corpora need a disk-backed index); tier-2/3 architectures have no trainer.
+Limitations that are **not** bugs but remain: single memory-estimator measurement; block-diagonal packing costs an S x S mask per row (FlashAttention-2 avoids it; not benchmarked);
+the eval-split leakage keys stay in RAM even with `dedup_backend: disk`; tier 2 is validated on tiny random T5/BART only; tier 3 (multimodal) has no trainer; DeepSpeed/FSDP are rejected explicitly.

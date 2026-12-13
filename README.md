@@ -80,11 +80,12 @@ overridden from the command line: `--set training.learning_rate=1e-4 --set lora.
 | `finetune generate --run-id R -p TEXT` | Try the tuned model (or `--artifact DIR`); `--compare-base` shows the base answer too |
 | `finetune export --run-id R --format adapter\|merged\|full` | Versioned artifact |
 | `finetune inspect-run --run-id R` / `list-runs` | Everything recorded about runs |
-| `finetune benchmark --config C` | Tokens/s, step time, peak memory vs. estimate |
+| `finetune benchmark --config C [--profile]` | Tokens/s, step time, peak memory vs. estimate, memory timeline, optional profiler trace + top ops |
+| `finetune reproduce --run-id R` | Re-run a completed run from its recorded config and compare inputs and final losses (exit 9 if not reproduced) |
 | `finetune show-config`, `list-models` | Resolved config (no hidden defaults), registered model families |
 
 Exit codes: `0` ok · `1` unexpected · `2` config/usage · `3` preflight · `4` data · `5` model/compat · `6` training ·
-`7` storage · `8` run/checkpoint not found · `130` interrupted. Add `--json` for machine-readable output
+`7` storage · `8` run/checkpoint not found · `9` not reproduced · `130` interrupted. Add `--json` for machine-readable output
 (stdout carries only the JSON), `--log-format json` for structured logs.
 
 Runs are found by ID through a **run registry** directory: `--runs-dir` > `$FORGELLM_RUNS_DIR` > `./runs` (printed by
@@ -122,8 +123,8 @@ Design details, module responsibilities, interfaces and every deviation from the
 
 Qwen/Qwen2/Qwen3, Llama (and Llama-architecture models incl. DeepSeek-LLM/Coder, R1-distill-Llama), Mistral,
 Gemma/Gemma2/Gemma3-text, Phi/Phi-3, Falcon, DeepSeek-V2/V3. Unknown `*ForCausalLM` architectures fall back to a
-**generic, explicitly "unvalidated"** adapter; encoder-decoder (tier 2) is loadable/inspectable but has no trainer yet;
-multimodal (tier 3) is reported as unsupported. "Declared" means: LoRA target names were verified by instantiating tiny
+**generic, explicitly "unvalidated"** adapter. **Tier 2 (encoder-decoder: T5, BART, ...)** trains with full or LoRA SFT on instruction/prompt-completion data
+(validated with tiny random models only); multimodal (tier 3) is reported as unsupported. "Declared" means: LoRA target names were verified by instantiating tiny
 configs of each family against the pinned transformers, and a forward/backward + LoRA step runs on CPU for each. It does
 **not** mean that a specific real checkpoint, its tokenizer or its chat template has been validated.
 
@@ -139,14 +140,16 @@ configs of each family against the pinned transformers, and a forward/backward +
 | Checkpoint → graceful interrupt → resume (weights identical to uninterrupted run) | executed |
 | Evaluation (loss, perplexity, generation, base-vs-tuned, leakage), export adapter/merged/full, manifests | executed |
 | MLflow tracker (real client, local store) | executed |
-| S3 / HDFS backends | executed against in-memory/local-filesystem stand-ins; **not** against a real server |
+| S3 / HDFS backends | in-memory / local-filesystem stand-ins (HDFS: only these); S3 additionally over real HTTP, see below |
 | **QLoRA 4-bit NF4 + fp16 + SDPA on a real GPU** (RTX 2060 6 GB, CUDA torch 2.8.0+cu126, bitsandbytes 0.49.2): `tests/hardware` + a real **Qwen3-0.6B** run via the CLI (30 steps, checkpoints, evaluate, export, benchmark) | executed |
 | Real-model inspection: Qwen3-8B config/tokenizer/chat template (params 8.19B, LoRA targets, memory estimates) | executed (network, not in the offline suite) |
 | **A100, bf16, FlashAttention-2, Ampere+, Linux, multi-GPU** | **NOT executed** (not available) - run `finetune doctor`, `pytest -m gpu tests/hardware`, `finetune train --dry-run`, `finetune benchmark` first |
 | Multi-process distributed (Accelerate) | **2-process CPU DDP (gloo) executed and passed on Linux CI** ([run](https://github.com/tuannt2906/ForgeLLM/actions/runs/46271688397)); real multi-GPU/NCCL **not** executed; unusable on the Windows dev machine |
 | Linux, Python 3.11 and 3.12 | full CPU suite: **205 passed, 5 skipped (GPU only)** on GitHub Actions ([run](https://github.com/tuannt2906/ForgeLLM/actions/runs/46271688397)); the tiny CPU demo gives the same final losses as on Windows (train 5.8311 / eval 5.7403) |
-| `hf://` datasets, SQLite MLflow default, real S3/MinIO/HDFS servers | implemented, **not** executed |
-| Docker image | written, **not built** |
+| S3 backend against a real HTTP endpoint (standalone `moto` server + real boto3: contract suite, 12 MiB multipart, 1105-key listing, checkpoint + artifact upload of a training run) | executed (not real AWS/MinIO) |
+| `hf://` dataset from the real Hub (`tatsu-lab/alpaca`, streaming + `max_samples`) | executed |
+| HDFS against a real namenode | **not** executed (pyarrow local-filesystem stand-in only) |
+| Docker images | built in CI (see the `docker` job); the CUDA image has **not** been run on a GPU host |
 
 Results with numbers: [`docs/reports/VERIFICATION_REPORT.md`](docs/reports/VERIFICATION_REPORT.md). Per-criterion evidence and known limitations: [`docs/architecture/IMPLEMENTATION_ROADMAP.md`](docs/architecture/IMPLEMENTATION_ROADMAP.md).
 
